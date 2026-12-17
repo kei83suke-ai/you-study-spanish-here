@@ -15,6 +15,11 @@ import {
 const rows = parse(fs.readFileSync(process.argv[2], "utf8"));
 const { words } = await prepare(rows);
 const s = initial();
+assert.equal(s.seed, 0);
+assert.ok(words.every((w, i) => w.es === rows[i + 1][1] && w.en === rows[i + 1][2]));
+const regular = select(words, s.filters, s.h).result;
+assert.ok(shuffle(regular, 42).some((w, i) => w !== words[i]));
+assert.deepEqual(select(words, s.filters, s.h).result, words);
 assert.equal(fold("ÁéíóüÑ"), "aeiouñ");
 assert.notEqual(fold("ñ"), fold("n"));
 assert.equal(new Set(shuffle([...words], 42)).size, words.length);

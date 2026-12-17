@@ -154,7 +154,7 @@ function tiles() {
     .join("")}</div>`;
 }
 function toolbar() {
-  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("direction", s.front === "en" ? "英 → 西" : "西 → 英")}${btn("shuffle", s.seed ? "シャッフル ✓" : "通常順", s.seed ? "on" : "")}</div>`;
+  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("direction", s.front === "en" ? "英 → 西" : "西 → 英")}${btn("shuffle", s.seed ? "ランダム ✓" : "通常順", s.seed ? "on" : "")}</div>`;
 }
 function filters() {
   const { counts, result } = selected();
