@@ -1,8 +1,9 @@
-const cacheName = "yssh-shell-v1-02";
+const cacheName = "yssh-shell-v1-03";
 const files = [
   "./",
   "index.html",
   "icon.svg",
+  "icon-180.png", "icon-192.png", "icon-512.png",
   "hills.svg",
   "app.webmanifest",
   "style.css",

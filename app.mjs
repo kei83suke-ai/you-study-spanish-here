@@ -865,7 +865,7 @@ async function init() {
   }
   if ("serviceWorker" in navigator)
     try {
-      await navigator.serviceWorker.register("./sw.js");
+      await navigator.serviceWorker.register("./sw.js", { scope: "./" });
       const reg = await navigator.serviceWorker.ready;
       const ch = new MessageChannel();
       ch.port1.onmessage = (e) => {
