@@ -4,3 +4,14 @@
 !/audit.mjs
 !/audit.test.mjs
 !/guard.mjs
+!/index.html
+!/style.css
+!/icon.svg
+!/hills.svg
+!/app.webmanifest
+!/sw.js
+!/core.mjs
+!/app.mjs
+!/device.mjs
+!/verify.mjs
+!/build.mjs
