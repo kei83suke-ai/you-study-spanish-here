@@ -1,0 +1,6 @@
+# Deny by default, including private input, exports, caches and build output.
+*
+!/.gitignore
+!/audit.mjs
+!/audit.test.mjs
+!/guard.mjs
