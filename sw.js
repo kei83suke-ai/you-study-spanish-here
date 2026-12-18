@@ -1,4 +1,4 @@
-const cacheName = "yssh-shell-v1-03";
+const cacheName = "yssh-shell-vol1-01";
 const files = [
   "./",
   "index.html",
@@ -9,8 +9,10 @@ const files = [
   "style.css",
   "app.mjs",
   "core.mjs",
+  "forms.mjs",
   "audit.mjs",
   "device.mjs",
+  "volume.mjs",
 ].map((f) => new URL(f, self.registration.scope).href);
 self.addEventListener("install", (event) =>
   event.waitUntil(

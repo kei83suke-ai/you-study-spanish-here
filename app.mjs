@@ -1,10 +1,12 @@
+import { commitVolume, readVolume } from "./device.mjs";
+import { fresh, stage, download, connect, active } from "./volume.mjs";
+import { transition } from "./forms.mjs";
 import {
   fields,
   select,
   initial,
   optionsFor,
   shuffle,
-  prepare,
   parse,
   validate,
   quizEngine,
@@ -61,15 +63,9 @@ const names = {
   stats: "学習進捗",
   study: "学習",
 };
-const langs = { en: "英語", es: "スペイン語" },
-  labels = [
-    "CEFR レベル",
-    "品詞",
-    "大分類ジャンル",
-    "詳細ジャンル",
-    "学習状態",
-  ];
-let s = initial(),
+const langs = { ja: "日本語", en: "英語", es: "スペイン語" },
+  labels = ["CEFR レベル", "品詞", "デッキ", "詳細ジャンル", "学習状態"];
+let s = fresh(),
   words = [],
   byId = new Map(),
   options = optionsFor([]),
@@ -84,14 +80,13 @@ let s = initial(),
   undo,
   offline = false,
   flips = new Set(),
-  gridBack = false,
   quiz = {},
   notice,
   filterIndex = 0,
   loaded = false;
-const other = () => (s.front === "en" ? "es" : "en");
+const other = () => "es";
 const mark = (w) => s.h[w.id] || 0;
-const status = (w) => mark(w) & 3;
+const status = (w) => mark(w) & 1;
 const selected = () =>
   select(words, s.filters, s.h, page === "search" ? query : "");
 const current = () => deck[i];
@@ -103,7 +98,7 @@ function notify(msg) {
 }
 function save() {
   if (loaded)
-    write(s).catch(() =>
+    write(s, undefined, false, "vol1").catch(() =>
       alert("保存失敗。空き容量を確認し、バックアップしてください。"),
     );
 }
@@ -121,6 +116,7 @@ function stop() {
 function go(to) {
   stop();
   page = to;
+  if (page === "home" && deferred) syncNow();
   undo = null;
   render();
   scrollTo(0, 0);
@@ -135,14 +131,16 @@ function home() {
   const learned = words.filter((w) => mark(w) & 4).length;
   return `<section class="hero"><div><small>DELE C1　 /　 ${words.length ? "続きから" : "はじめに"}</small>
  <h2>${words.length ? (resume ? modes[s.last] : "今日の学習を始める") : "語彙を読み込む"}</h2>
- <p>${words.length ? (resume ? esc(resume[s.front]) : count(words.length) + " 語　•　A1 – C2") : "本人用の JSON または CSV を選択してください。データはこの端末に保存されます。"}</p>
- ${words.length ? btn("resume", (resume ? "学習を再開" : "学習を始める") + icon("right"), "white") : fileInput("data", "ファイルを選ぶ")}</div></section>
+ <p>${words.length ? (resume ? esc(resume[s.front]) : count(selected().result.length) + " 枚　•　" + esc(s.filters.major.join("・") || "全デッキ") + " " + esc(s.filters.level.join("・"))) : "Google に接続するか、Cards の CSV を選んでください。"}</p>
+ ${words.length ? btn("resume", (resume ? "学習を再開" : "学習を始める") + icon("right"), "white") : btn("settings", "接続・取り込み", "white")}</div></section>
  ${tiles()}<section class="panel"><button class="review" data-do="weak" ${weak ? "" : "disabled"}>${icon("weak")}苦手の復習 <b>${weak} 語</b>${icon("right")}</button>
  <div class="summary"><strong>全体の学習進捗</strong><b>${count(learned)} / ${count(words.length)} 語</b></div>${bar(learned, words.length)}</section>`;
 }
 function tiles() {
   const available = selected().result.length;
-  return `<h3>学習モード</h3><div class="tiles">${Object.keys(modes)
+  return `${words.length && !available ? btn("filters", "条件を変更（該当なし）", "wide") : ""}<h3>学習モード</h3><div class="tiles">${Object.keys(
+    modes,
+  )
     .map((m, j) =>
       btn(
         "start:" + m,
@@ -154,14 +152,14 @@ function tiles() {
     .join("")}</div>`;
 }
 function toolbar() {
-  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("direction", s.front === "en" ? "英 → 西" : "西 → 英")}${btn("shuffle", s.seed ? "ランダム ✓" : "通常順", s.seed ? "on" : "")}</div>`;
+  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("shuffle", s.seed ? "ランダム ✓" : "通常順", s.seed ? "on" : "")}</div>`;
 }
 function filters() {
   const { counts, result } = selected();
   const k = fields[filterIndex],
     values = s.filters[k];
-  dialog.innerHTML = `<div class="row"><strong>絞り込み　${count(result.length)} 語</strong>${btn("resetFilters", "リセット")}</div><div class="chips">${labels.map((l, j) => btn("tab:" + j, l + " " + s.filters[fields[j]].length, filterIndex === j ? "primary" : "")).join("")}</div>
- <div class="row">${btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
+  dialog.innerHTML = `<div class="row"><strong>絞り込み　${count(result.length)} 語</strong>${btn("resetFilters", "リセット")}</div><div class="chips">${labels.map((l, j) => (j === 3 ? "" : btn("tab:" + j, l + " " + s.filters[fields[j]].length, filterIndex === j ? "primary" : ""))).join("")}</div>
+ <div class="row">${k === "status" ? btn("none", "全件", values.length ? "" : "on") : btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
    filterIndex
  ]
    .map((v, j) => {
@@ -175,6 +173,24 @@ function filters() {
      );
    })
    .join("")}</div>${btn("apply", "条件を反映", "primary wide")}`;
+}
+// One session-scoped face per stable ID across grid, cards and settings.
+function saveFaces() {
+  try {
+    sessionStorage.setItem(
+      "yssh.vol1.faces",
+      JSON.stringify([s.front, [...flips]]),
+    );
+  } catch {}
+}
+function loadFaces() {
+  try {
+    const [front, ids] = JSON.parse(
+      sessionStorage.getItem("yssh.vol1.faces") || "[]",
+    );
+    if (front === s.front && Array.isArray(ids))
+      flips = new Set(ids.filter((id) => byId.has(id)));
+  } catch {}
 }
 function start(mode, resume = false, id, source) {
   stop();
@@ -192,8 +208,7 @@ function start(mode, resume = false, id, source) {
   );
   const anchor = deck[i].id;
   if (mode === "grid") i -= i % 60;
-  back = gridBack = false;
-  flips.clear();
+  back = mode === "cards" && flips.has(anchor);
   page = s.last = mode;
   if (mode === "quiz") quiz = {};
   s.positions[mode] = anchor;
@@ -202,7 +217,7 @@ function start(mode, resume = false, id, source) {
   scrollTo(0, 0);
   if (mode === "grid" && resume)
     document.querySelector('[data-id="' + anchor + '"]')?.scrollIntoView();
-  if (mode === "cards" && s.autoStart) run();
+  if (mode === "cards" && s.autoStart && !resume && !id) run();
 }
 function position() {
   s.positions[page] = current().id;
@@ -212,13 +227,14 @@ function move(n) {
   const target = i + n;
   if (target < 0 || target >= deck.length) return false;
   i = target;
-  back = false;
+  back = page === "cards" && flips.has(current().id);
   position();
   render();
   return true;
 }
+const weakClass = (w) => (status(w) ? "is-weak" : "");
 function tags(w) {
-  return `<small>${w.level}　${esc(w.pos)} ${["", "・苦手", "・克服"][status(w)]}</small>`;
+  return `<small>${w.level}　${esc(w.pos)} ${status(w) ? '<span class="weak-label">・苦手</span>' : ""}</small>`;
 }
 function marks(w, tiny = false) {
   return [1, 2]
@@ -239,8 +255,8 @@ function player() {
     l = back ? other() : s.front,
     listening = page === "listen";
   return `<div class="row"><b>${i + 1} / ${count(deck.length)}</b>${!listening ? ib("focus", "expand", s.focus ? "集中解除" : "集中モード") : btn("repeat", s.repeat ? "リピート ✓" : "リピート")}</div>${bar(i + 1, deck.length)}
- <section class="big ${back && !listening ? "back" : ""}">${tags(w)}
- ${listening ? [s.front, other()].map((lang) => `<div lang="${lang}">${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button data-do="flip" lang="${l}">${esc(w[l])}</button><div>${langs[l]} ${audio(w, l)}</div>`}</section>
+ <section class="big ${weakClass(w)} ${back && !listening ? "back" : ""}">${tags(w)}
+ ${listening ? ["ja", "es", "en"].map((lang) => `<div lang="${lang}">${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button data-do="flip" lang="${l}">${esc(w[l])}${back ? "<span class=uk>" + esc(w.en) + "</span>" : ""}</button><div>${langs[l]} ${audio(w, l)} ${back ? audio(w, "en") : ""}</div>`}</section>
  <div class="row controls">${ib("prev", "left", "前へ")}${listening ? ib("play", playing ? "pause" : "play", playing ? "一時停止" : "再生", "primary round") : marks(w)}${ib("next", "right", "次へ")}</div>
  <div class="row">${listening ? marks(w) : btn("play", icon(playing ? "pause" : "play") + (playing ? "停止" : "自動送り"))}${!s.focus || listening ? btn("settings", "速度 " + s.speed + "× ・間隔") : ""}</div>`;
 }
@@ -253,9 +269,9 @@ function list() {
  ${search ? "" : btn("invert", "一括反転", "wide")}<div class="${search ? "results" : "grid"}">${rows
    .slice(i, i + 60)
    .map((w) => {
-     const l = gridBack !== flips.has(w.id) ? other() : s.front;
-     return `<article data-id="${w.id}" class="${!search && l !== s.front ? "back" : ""}">${tags(w)}
- ${search ? [s.front, other()].map((lang) => `<div>${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button class="word" data-do="turn:${w.id}" lang="${l}">${esc(w[l])}</button>`}
+     const l = flips.has(w.id) ? other() : s.front;
+     return `<article data-id="${w.id}" class="${weakClass(w)} ${!search && l !== s.front ? "back" : ""}">${tags(w)}
+ ${search ? ["ja", "es", "en"].map((lang) => `<div>${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button class="word" data-do="turn:${w.id}" lang="${l}">${esc(w.ja)}${l === "es" ? "<strong>" + esc(w.es) + "</strong><span class=uk>" + esc(w.en) + "</span>" : ""}</button>`}
  <footer>${search ? "" : audio(w, l)}${ib("large:" + w.id, "expand", "大画面へ")}${marks(w, !search)}</footer></article>`;
    })
    .join(
@@ -266,11 +282,11 @@ function question() {
   if (!quiz.engine)
     return `<section class="panel"><h3>問題数</h3><div class="chips">${[10, 20, 50, 100, 0].map((n) => btn("limit:" + n, n || "全件", s.limit === n ? "on" : "")).join("")}</div><p>選択肢が揃わない問題はスキップします。</p>${btn("begin", "クイズを始める", "primary wide")}</section>`;
   if (quiz.done)
-    return `<section class="panel"><h2>${quiz.total - quiz.errors.length} / ${quiz.total} 問正解</h2><p>スキップ　${quiz.skipped} 件</p>${quiz.errors.length ? btn("bulk", "間違えた単語を苦手に登録", "rust") + quiz.errors.map((w) => `<p>${esc(w.en)}　/　${esc(w.es)} ${audio(w, other())}</p>`).join("") : ""}${btn("again", "もう一度", "wide")}</section>`;
+    return `<section class="panel"><h2>${quiz.total - quiz.errors.length} / ${quiz.total} 問正解</h2><p>スキップ　${quiz.skipped} 件</p>${quiz.errors.length ? btn("bulk", "間違えた単語を苦手に登録", "rust") + quiz.errors.map((w) => `<p>${esc(w.ja)}　/　${esc(w.es)} ${audio(w, other())}</p>`).join("") : ""}${btn("again", "もう一度", "wide")}</section>`;
   const w = current();
-  return `<section class="panel"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${esc(w[s.front])} ${audio(w, s.front)}</h2>${tags(w)}
+  return `<section class="panel ${weakClass(w)}"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${esc(w[s.front])} ${audio(w, s.front)}</h2>${tags(w)}
  ${quiz.choices.map((d, j) => btn("answer:" + j, (quiz.answer ? (d === w ? "✓ 正解　" : d === quiz.answer ? "×　" : "") : "") + esc(d[other()]), "wide " + (quiz.answer && d === w ? "on" : ""), !!quiz.answer)).join("")}
- ${quiz.answer ? `<div class="row">${audio(w, other())}${marks(w)}${btn("advance", "次へ", "primary")}</div>` : ""}${btn("end", "結果を見る")}</section>`;
+ ${quiz.answer ? `<p>${esc(w.en)}</p><div class="row">${audio(w, other())}${marks(w)}${btn("advance", "次へ", "primary")}</div>` : ""}${btn("end", "結果を見る")}</section>`;
 }
 function advance() {
   quiz.answer = null;
@@ -291,11 +307,11 @@ function stats() {
   const block = (title, rows) => {
     const total = rows.length,
       studied = rows.filter((w) => mark(w) & 4).length;
-    return `<div class="summary"><strong>${esc(title)}</strong>${count(studied)} / ${count(total)}　${Math.round((studied * 100) / (total || 1))}%</div>${bar(studied, total)}<small>未学習 ${total - studied}　学習済み ${studied}　苦手 ${rows.filter((w) => status(w) === 1).length}　克服 ${rows.filter((w) => status(w) === 2).length}</small>`;
+    return `<div class="summary"><strong>${esc(title)}</strong>${count(studied)} / ${count(total)}　${Math.round((studied * 100) / (total || 1))}%</div>${bar(studied, total)}<small>未学習 ${total - studied}　学習済み ${studied}　苦手 ${rows.filter((w) => status(w) === 1).length}</small>`;
   };
   return (
     `<section class="panel">${block("全体", words)}</section>` +
-    ["レベル別", "品詞別", "ジャンル別"]
+    ["レベル別", "品詞別", "デッキ別"]
       .map(
         (t, j) =>
           `<details class="panel"><summary>${t}進捗</summary>${options[j]
@@ -308,7 +324,7 @@ function stats() {
             .join("")}</details>`,
       )
       .join("") +
-    `<section class="panel"><h3>苦手・克服</h3>${["苦手", "克服"]
+    `<section class="panel"><h3>苦手登録数</h3>${["苦手"]
       .map((t, j) => {
         const n = words.filter((w) => status(w) === j + 1).length;
         return `${t}　${n} 語　${Math.round((n * 100) / (words.length || 1))}%${bar(n, words.length)}`;
@@ -331,9 +347,6 @@ function settings() {
     ["system", "端末設定"],
     ["light", "ライト"],
     ["dark", "ダーク"],
-  ])}${pick("front", "出題方向", [
-    ["en", "英語 → スペイン語"],
-    ["es", "スペイン語 → 英語"],
   ])}
  ${tick("focus", "集中モード")}${tick("auto", "反転時に読み上げる")}${tick("autoStart", "カードを自動で送る")}${seconds("flip", "反転まで", 1)}${seconds("next", "次のカードまで", 1)}</section>
  <section class="panel"><h3>音声・聞き流し</h3>${pick(
@@ -341,14 +354,14 @@ function settings() {
    "再生速度",
    Array.from({ length: 11 }, (_, j) => [(j + 5) / 10, (j + 5) / 10 + "×"]),
  )}
- ${["es", "en"].map((l) => pick(l, langs[l], [["", "自動選択"], ...voices(l).map((v) => [v.voiceURI, v.name + " " + v.lang])]) + btn("sample:" + l, langs[l] + "を試聴")).join("")}
+ ${["ja", "es", "en"].map((l) => pick(l, langs[l], [["", "自動選択"], ...voices(l).map((v) => [v.voiceURI, v.name + " " + v.lang])]) + btn("sample:" + l, langs[l] + "を試聴")).join("")}
  ${seconds("delay", "解答まで")}${seconds("gap", "次の語彙まで")}${pick(
    "times",
    "解答の回数",
    [1, 2, 3].map((n) => [n, n + "回"]),
  )}</section>
- <section class="panel"><h3>データ管理</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
- <small>Spanish Vocabulary Master ・本人専用<br>再配布不可 ・権利確認未了<br>${count(words.length)} 語　${version.slice(0, 12)}</small>
+ ${syncPanel()}<section class="panel"><h3>データ管理 · Vol. 1</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
+ <small>YSSH Vocabulary Master ・本人専用<br>再配布不可 ・権利確認未了<br>${count(words.length)} 語　${version.slice(0, 12)}</small>
  ${fileInput("data", "語彙データを読み込み・更新")}${btn("backup", "履歴のバックアップ", "wide")}${fileInput("restore", "バックアップを復元")}${btn("reset", "学習履歴をリセット", "wide rust")}<p>履歴ファイルは非公開で保管してください。語彙データは含まれません。</p></section>`;
 }
 function render() {
@@ -359,12 +372,15 @@ function render() {
       ? '<img src="icon.svg" width="36" alt="">You study Spanish here'
       : ib("home", "left", "ホームへ") + names[page];
   let content = "";
-  if (page === "home") content = home();
+  if (page === "home")
+    content =
+      home() +
+      (message && !active() ? btn("settings", "Google に再接続", "wide") : "");
   if (page === "settings") content = settings();
   if (page === "stats") content = stats();
   if (page === "study") content = toolbar() + tiles();
   if (page === "search")
-    content = `<input type="search" placeholder="英語・スペイン語で検索" aria-label="単語検索" value="${esc(query)}"><div id="matches">${toolbar() + list()}</div>`;
+    content = `<input type="search" placeholder="日本語・西語・英語で検索" aria-label="単語検索" value="${esc(query)}"><div id="matches">${toolbar() + list()}</div>`;
   if (modes[page])
     content =
       (focus ? "" : toolbar()) +
@@ -374,7 +390,7 @@ function render() {
       ? ""
       : `<header>${top}${page === "settings" ? btn("return", "戻る") : ib("settings", "settings", "設定")}</header>`) +
     content +
-    (undo ? btn("undo", "登録を取り消す", "undo") : "") +
+    (undo ? btn("undo", "操作を取り消す", "undo") : "") +
     (focus
       ? ""
       : `<nav>${["home", "study", "search", "stats"].map((k, j) => btn(k, icon(k === "study" ? "cards" : k) + ["ホーム", "学習", "検索", "進捗"][j], page === k || (k === "study" && modes[page]) ? "selected" : "")).join("")}</nav>`);
@@ -407,15 +423,17 @@ async function run() {
       await wait(s.gap);
     } else {
       if (!back) {
-        if (s.auto) await say(s.front);
+        if (s.auto && !(await say(s.front))) break;
         if (runId !== epoch) return;
         await wait(s.flip);
         if (runId !== epoch) return;
         back = true;
+        flips.add(w.id);
+        saveFaces();
         seen(w);
         render();
-        if (s.auto) await say(other());
       }
+      if (s.auto && !(await say(other()))) break;
       if (runId !== epoch) return;
       await wait(s.next);
     }
@@ -433,11 +451,35 @@ async function run() {
     render();
   }
 }
-function setMark(list, n) {
-  undo = list.map((w) => [w, status(w)]);
-  for (const w of list) s.h[w.id] = (mark(w) & 4) | n;
+function refreshMarks() {
+  if (
+    ["grid", "cards", "listen"].includes(page) &&
+    s.filters.status.includes("苦手")
+  ) {
+    const id = current()?.id;
+    deck = selected().result;
+    if (s.seed) shuffle(deck, s.seed);
+    if (!deck.length) {
+      stop();
+      page = "study";
+      i = 0;
+    } else {
+      const match = deck.findIndex((w) => w.id === id);
+      i = match >= 0 ? match : Math.min(i, deck.length - 1);
+      if (page === "grid") i -= i % 60;
+      back = flips.has(current().id);
+      s.positions[page] = current().id;
+    }
+  }
   save();
   render();
+}
+function setMark(list, n) {
+  list = list.filter((w) => mark(w) !== transition(mark(w), n));
+  if (!list.length) return;
+  undo = list.map((w) => [w, status(w)]);
+  for (const w of list) s.h[w.id] = transition(mark(w), n);
+  refreshMarks();
 }
 let from = "home",
   oldFilters;
@@ -449,6 +491,9 @@ document.addEventListener("click", (e) => {
   const wasPlaying = playing;
   stop();
   if (wasPlaying) render();
+  if (cmd === "google") return authorize();
+  if (cmd === "update") return syncNow(true);
+  if (cmd === "legacy") return backup(legacy);
   if (cmd === "settings") {
     from = page;
     go(cmd);
@@ -496,7 +541,7 @@ document.addEventListener("click", (e) => {
       dialog.close();
       i = 0;
       save();
-      if (modes[page]) start(page);
+      if (modes[page]) start(page, true);
       else render();
     } else {
       const y = $(".scroll").scrollTop;
@@ -505,9 +550,8 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  if (cmd === "direction" || cmd === "shuffle") {
-    if (cmd === "direction") s.front = other();
-    else s.seed = s.seed ? 0 : 1 + Math.floor(Math.random() * 4294967294);
+  if (cmd === "shuffle") {
+    s.seed = s.seed ? 0 : 1 + Math.floor(Math.random() * 4294967294);
     save();
     if (modes[page]) start(page);
     else render();
@@ -517,13 +561,17 @@ document.addEventListener("click", (e) => {
   if (cmd === "undo") {
     for (const [w, v] of undo) s.h[w.id] = (mark(w) & 4) | v;
     undo = null;
-    save();
-    render();
+    refreshMarks();
     return;
   }
   if (cmd === "sound") return speak(byId.get(id)[a], a, s, notify);
   if (cmd === "sample")
-    return speak(a === "es" ? "Hola" : "Hello", a, s, notify);
+    return speak(
+      a === "es" ? "Hola" : a === "ja" ? "こんにちは" : "Hello",
+      a,
+      s,
+      notify,
+    );
   if (cmd === "prev" || cmd === "next") return move(cmd === "prev" ? -1 : 1);
   if (cmd === "play") {
     if (!wasPlaying) run();
@@ -537,11 +585,11 @@ document.addEventListener("click", (e) => {
   }
   if (cmd === "flip" || cmd === "turn") {
     const w = a ? byId.get(a) : current();
-    if (a) {
-      if (flips.has(a)) flips.delete(a);
-      else flips.add(a);
-    } else back = !back;
-    const answer = a ? gridBack !== flips.has(a) : back;
+    const answer = !flips.has(w.id);
+    if (answer) flips.add(w.id);
+    else flips.delete(w.id);
+    if (!a) back = answer;
+    saveFaces();
     if (answer) seen(w);
     render();
     const lang = answer ? other() : s.front;
@@ -556,8 +604,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (cmd === "invert") {
-    gridBack = !gridBack;
-    flips.clear();
+    const toBack = deck.some((w) => !flips.has(w.id));
+    for (const w of deck)
+      if (toBack) flips.add(w.id);
+      else flips.delete(w.id);
+    saveFaces();
     render();
     return;
   }
@@ -605,9 +656,7 @@ document.addEventListener("click", (e) => {
   if (cmd === "backup") backup();
   if (
     cmd === "reset" &&
-    confirm(
-      "学習済み・苦手・克服と再開位置を消去します。バックアップ済みですか？",
-    ) &&
+    confirm("学習済み・苦手と再開位置を消去します。バックアップ済みですか？") &&
     confirm("学習履歴を削除しますか？")
   )
     replace({ ...s, h: {}, positions: {}, last: "cards" });
@@ -641,73 +690,21 @@ main.addEventListener(
       Math.abs(dx) > 60 &&
       Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - touch.clientY)
     ) {
+      if (e.cancelable) e.preventDefault();
       stop();
       move(dx < 0 ? 1 : -1);
       render();
     }
   },
-  { passive: true },
+  { passive: false },
 );
-const identityKey = (w) =>
-  JSON.stringify([w.pos, w.es, w.category, w.level]).normalize();
-async function reconcile(data) {
-  const state = data.state;
-  const ids = new Set([
-    ...Object.keys(state.h),
-    ...Object.values(state.positions),
-  ]);
-  const missing = [...ids].filter((id) => !byId.has(id));
-  if (!missing.length) return;
-  const index = new Map();
-  for (let start = 0; start < words.length; start += 500) {
-    await Promise.all(
-      words.slice(start, start + 500).map(async (w) => {
-        const hash = await digest(identityKey(w));
-        index.set(hash, index.has(hash) ? null : w.id);
-      }),
-    );
-  }
-  const changes = [];
-  for (const id of missing) {
-    const next = index.get(data.identities?.[id]);
-    if (!/^[a-f0-9]{32}$/.test(id) || !next || ids.has(next)) throw Error();
-    ids.add(next);
-    if (Object.hasOwn(state.h, id)) {
-      state.h[next] = state.h[id];
-      delete state.h[id];
-    }
-    for (const k of Object.keys(state.positions))
-      if (state.positions[k] === id) state.positions[k] = next;
-    const w = byId.get(next);
-    changes.push(w.es + " / " + w.en);
-  }
-  validate(state, words);
-  for (let j = 0; j < changes.length; j += 8)
-    if (
-      !confirm(
-        "ID変更を検出しました。品詞・西語・分類・レベルが一意に一致します。履歴を以下に移しますか？\n" +
-          changes.slice(j, j + 8).join("\n"),
-      )
-    )
-      throw Error();
-}
-async function backup() {
-  const state = structuredClone(s);
-  const ids = new Set([
-    ...Object.keys(state.h),
-    ...Object.values(state.positions),
-  ]);
-  const identities = {};
-  const anchors = new Map();
-  for (const w of words) {
-    const key = identityKey(w);
-    anchors.set(key, (anchors.get(key) || 0) + 1);
-  }
-  for (const id of ids) {
-    const key = identityKey(byId.get(id));
-    if (anchors.get(key) === 1) identities[id] = await digest(key);
-  }
-  const payload = JSON.stringify({ state, version, identities });
+async function backup(old) {
+  const state = structuredClone(old?.state ?? s);
+  const payload = JSON.stringify({
+    state,
+    version: old?.version ?? version,
+    identities: {},
+  });
   const hash = await digest(payload);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(
@@ -718,16 +715,21 @@ async function backup() {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 function loadData(data) {
-  words = data.words;
+  volume = data;
+  words = data.cards.filter((w) => !w.major.endsWith("候補"));
   version = data.version;
   byId = new Map(words.map((w) => [w.id, w]));
   options = optionsFor(words);
 }
 async function replace(state, data) {
   try {
-    await write(state, data);
+    await write(state, data, false, "vol1");
     if (data) loadData(data);
     s = state;
+    if (!data) {
+      flips.clear();
+      saveFaces();
+    }
     from = "home";
     query = "";
     deck = [];
@@ -743,6 +745,10 @@ document.onchange = async (e) => {
     k = el.dataset.key;
   stop();
   if (k) {
+    if (k === "front") {
+      flips.clear();
+      saveFaces();
+    }
     s[k] =
       el.type === "checkbox"
         ? el.checked
@@ -762,43 +768,21 @@ document.onchange = async (e) => {
     if (file.size > 16000000) throw Error();
     const text = await file.text();
     if (el.id === "data") {
-      const {
-        words: items,
-        changes,
-        version: v,
-      } = await prepare(parse(text), words);
-      for (let j = 0; j < changes.length; j += 8) {
-        if (
-          !confirm(
-            "翻訳修正として同じIDを維持しますか？\n" +
-              changes
-                .slice(j, j + 8)
-                .map(([a, b]) => a.es + "　" + a.en + " → " + b.en)
-                .join("\n"),
-          )
-        )
-          return;
-      }
+      const next = await stage(parse(text), volume);
       if (
-        !confirm(
-          `Spanish Vocabulary Master\n${items.length} 語を端末内に保存します。履歴は維持されます。`,
+        confirm(
+          "Cards " +
+            next.cards.length +
+            " 枚。追加 " +
+            next.added +
+            "・変更 " +
+            next.changed +
+            "・保留 " +
+            next.held +
+            "。履歴を保って取り込みますか？",
         )
       )
-        return;
-      const state = structuredClone(s);
-      const opts = optionsFor(items);
-      fields.forEach(
-        (f, j) =>
-          (state.filters[f] = state.filters[f].filter((v) =>
-            opts[j].includes(v),
-          )),
-      );
-      await replace(state, {
-        words: items,
-        version: v,
-        source: "Spanish Vocabulary Master",
-        rights: "private only, unverified",
-      });
+        await install({ ...next, sheet: volume?.sheet });
     } else {
       if (!version) throw Error();
       const { payload, hash } = JSON.parse(text);
@@ -807,8 +791,7 @@ document.onchange = async (e) => {
       const data = JSON.parse(payload);
       if (!/^[a-f0-9]{32}$/.test(data.version)) throw Error();
       if (data.state?.format !== s.format) throw Error();
-      await reconcile(data);
-      const state = validate(data.state, words);
+      const state = validate(data.state, volume.cards);
       const lost = Object.keys(s.h).filter(
         (id) => s.h[id] !== state.h[id],
       ).length;
@@ -844,19 +827,126 @@ window.addEventListener("pagehide", () => {
   saveScroll();
 });
 window.speechSynthesis?.addEventListener("voiceschanged", () => {
-  if (page === "settings" && !main.inert) render();
+  if (
+    page === "settings" &&
+    !main.inert &&
+    !document.activeElement.matches("input")
+  )
+    render();
+});
+let volume,
+  legacy,
+  busy = false,
+  deferred = false,
+  message = "";
+const pref = (key) => localStorage.getItem("yssh.vol1." + key) || "";
+function syncPanel() {
+  return `<section class="panel"><h3>Google Sheets · Cards</h3>
+ <p>非公開のまま読み込みます。版の確認にドライブのメタデータ、語彙の取得にスプレッドシート全体の読み取り権限を使います。書き込みは行いません。</p>
+ <label>OAuth クライアント ID<input id="client" value="${esc(pref("client"))}"></label>
+ <label>シート URL または ID<input id="sheet" value="${esc(pref("sheet"))}"></label>
+ ${btn("google", pref("client") ? "Google に再接続" : "Google に接続", "primary wide", busy)}
+ ${btn("update", "今すぐ更新", "wide", busy)}
+ <p role="status">${esc(message)} ${volume?.checked ? "最終同期 " + new Date(volume.checked).toLocaleString("ja-JP") : ""}</p>
+ ${volume ? `<small>追加 ${volume.added} ・変更 ${volume.changed} ・保留 ${volume.held}　候補除外 ${volume.cards.length - words.length}</small>` : ""}
+ ${legacy ? "<p>旧履歴 " + Object.keys(legacy.state.h || {}).length + " 件はID未対応のため別に保管しています。</p>" + btn("legacy", "旧履歴を保存", "wide") : ""}</section>`;
+}
+function authorize() {
+  const client = $("#client").value.trim(),
+    sheet = $("#sheet")
+      .value.trim()
+      .replace(/^https:\/\/docs\.google\.com\/spreadsheets\/d\//, "")
+      .split("/")[0];
+  if (
+    !/^[\w-]+\.apps\.googleusercontent\.com$/.test(client) ||
+    !/^[-\w]{20,100}$/.test(sheet)
+  )
+    return notify("クライアント ID とシート URL を確認してください");
+  if (volume?.sheet && sheet !== volume.sheet)
+    return notify("接続先の変更を保留しました");
+  connect(
+    client,
+    () => {
+      localStorage.setItem("yssh.vol1.client", client);
+      localStorage.setItem("yssh.vol1.sheet", sheet);
+      syncNow(true);
+    },
+    () => notify("Google に再接続してください。ポップアップを許可してください"),
+  );
+}
+async function install(next) {
+  const state = structuredClone(s);
+  const opt = optionsFor(next.cards.filter((w) => !w.major.endsWith("候補")));
+  fields.forEach(
+    (k, j) =>
+      (state.filters[k] = state.filters[k].filter((v) => opt[j].includes(v))),
+  );
+  await commitVolume(state, next, volume);
+  s = state;
+  loadData(next);
+  deferred = false;
+  undo = null;
+  from = "home";
+  render();
+}
+async function syncNow(manual = false) {
+  if (!loaded || busy || main.inert || !navigator.onLine)
+    return manual && notify("通信状態を確認してください");
+  if (!active()) {
+    if (manual || pref("client")) {
+      message = "Google に再接続してください";
+      if (manual) notify(message);
+      if (page === "home") render();
+    }
+    return;
+  }
+  busy = true;
+  const base = volume,
+    sheet = pref("sheet");
+  try {
+    const next = await download(sheet, base);
+    if (base !== volume || main.inert) return;
+    if (modes[page] || dialog.open || page === "search") {
+      deferred = true;
+      return;
+    }
+    main.inert = true;
+    try {
+      await install({ ...next, sheet, checked: Date.now() });
+      message = "同期完了";
+    } finally {
+      main.inert = false;
+    }
+  } catch (err) {
+    message = err.message || "同期失敗";
+  } finally {
+    busy = false;
+    if (
+      page === "settings" &&
+      !main.inert &&
+      !document.activeElement.matches("input")
+    )
+      render();
+    if (!deferred && message) notify(message);
+  }
+}
+window.addEventListener("online", () => syncNow());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncNow();
 });
 async function init() {
   try {
     await openDB();
-    const data = await read("data");
-    if (data) {
-      if (data.words.length !== 15665) throw Error();
-      loadData(data);
-    }
-    const state = await read("state");
-    if (state) s = validate(state, words);
+    const prior = await read("state");
+    if (prior)
+      legacy = { state: prior, version: (await read("data"))?.version };
+    const data = await readVolume();
+    if (data) loadData(data);
+    const state = await read("state", "vol1");
+    if (state) s = validate(state, volume?.cards || []);
+    loadFaces();
     loaded = true;
+    syncNow();
     render();
   } catch {
     main.textContent =
@@ -870,7 +960,12 @@ async function init() {
       const ch = new MessageChannel();
       ch.port1.onmessage = (e) => {
         offline = e.data;
-        if (page === "settings" && !main.inert) render();
+        if (
+          page === "settings" &&
+          !main.inert &&
+          !document.activeElement.matches("input")
+        )
+          render();
       };
       reg.active.postMessage("check", [ch.port2]);
     } catch {
