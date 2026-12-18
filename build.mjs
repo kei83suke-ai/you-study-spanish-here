@@ -10,6 +10,7 @@ const assets = [
   "app.webmanifest",
   "sw.js",
   "core.mjs",
+  "forms.mjs",
   "audit.mjs",
   "app.mjs",
   "device.mjs",

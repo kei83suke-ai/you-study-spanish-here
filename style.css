@@ -555,3 +555,42 @@ summary {
 body:has(dialog[open]) {
   overflow: hidden;
 }
+:root {
+  --weak-bg: #dce9db;
+  --weak-line: #91ae94;
+  --answer-bg: #eef3f5;
+}
+:root[data-theme="dark"] {
+  --weak-bg: #365541;
+  --weak-line: #86b994;
+  --answer-bg: #2b3c42;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --weak-bg: #365541;
+    --weak-line: #86b994;
+    --answer-bg: #2b3c42;
+  }
+}
+.big.back,
+article.back {
+  background: var(--answer-bg);
+}
+.big.is-weak,
+article.is-weak,
+.panel.is-weak {
+  background: var(--weak-bg);
+  border-color: var(--weak-line);
+  color: var(--ink);
+}
+.big button[lang],
+article button.word {
+  background: transparent;
+  color: var(--ink);
+}
+.is-weak small {
+  color: var(--ink);
+  font-weight: 600;
+}
+.weak-label { white-space: nowrap; }
+.grid small .weak-label { display: inline-block; }

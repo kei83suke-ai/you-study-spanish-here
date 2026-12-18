@@ -1,4 +1,4 @@
-const cacheName = "yssh-shell-v1-03";
+const cacheName = "yssh-shell-v1-05";
 const files = [
   "./",
   "index.html",
@@ -9,6 +9,7 @@ const files = [
   "style.css",
   "app.mjs",
   "core.mjs",
+  "forms.mjs",
   "audit.mjs",
   "device.mjs",
 ].map((f) => new URL(f, self.registration.scope).href);

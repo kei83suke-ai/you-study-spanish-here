@@ -1,3 +1,4 @@
+import { forms } from "./forms.mjs";
 import { audit } from "./audit.mjs";
 export const levels = ["A1", "A2", "B1", "B2", "C1", "C2"];
 export const fields = ["level", "pos", "major", "category", "status"];
@@ -15,7 +16,7 @@ export async function digest(s) {
     .slice(0, 32);
 }
 export function parse(text) {
-  if (text.trimStart().startsWith("[")) return JSON.parse(text);
+  if (/^[\[{]/.test(text.trimStart())) return JSON.parse(text);
   const rows = [];
   let quoted = false,
     row = [],
@@ -51,22 +52,57 @@ function buckets(a, fn) {
   return m;
 }
 export async function prepare(rows, old = [], expected = 15665) {
+  // A private import pairs each new Spanish field with its previous value.
+  // Both tables must pass validation before any ID can be transferred.
+  if (rows?.format === "YSSH-forms-1") {
+    const { rows: after, legacy, base } = rows;
+    if (!Array.isArray(legacy) || legacy.length !== expected)
+      throw Error("Mapping size");
+    audit(after, expected);
+    const before = [
+      after[0],
+      ...after.slice(1).map((r, i) => [r[0], legacy[i], ...r.slice(2)]),
+    ];
+    if ((await digest(JSON.stringify(before))) !== base)
+      throw Error("Mapping mismatch");
+    const prior = await prepare(before, [], expected);
+    const next = await prepare(after, [], expected);
+    if (next.version !== rows.target) throw Error("Review checksum mismatch");
+    const ids = new Set(old.map((w) => w.id));
+    const existing = new Map(old.map((w) => [w.id, w]));
+    for (const [i, w] of next.words.entries()) {
+      const prev = prior.words[i];
+      const match = existing.get(prev.id);
+      if (
+        old.length &&
+        (!match ||
+          match.pos !== w.pos ||
+          match.en !== w.en ||
+          ![prev.es, w.es].includes(match.sourceEs ?? match.es))
+      )
+        throw Error("Unknown mapping");
+      w.id = prev.id;
+      ids.delete(w.id);
+    }
+    if (ids.size || (old.length && old.length !== expected))
+      throw Error("Incomplete mapping");
+    next.revised = next.words.filter((w, i) => w.es !== legacy[i]).length;
+    return next;
+  }
   const report = audit(rows, expected);
   if (Object.values(report.counts).some((n) => !n) && expected === 15665)
     throw Error("levels");
-  const words = rows
-    .slice(1)
-    .map(([pos, es, en, category, level]) => ({
-      pos,
-      es,
-      en,
-      category,
-      major: category.split(" / ")[0],
-      level,
-      search: fold(es + "\n" + en),
-    }));
-  const exact = (w) => key(w.pos, w.es, w.en);
-  const anchor = (w) => key(w.pos, w.es, w.category, w.level);
+  const words = rows.slice(1).map(([pos, es, en, category, level]) => ({
+    pos,
+    es,
+    en,
+    category,
+    major: category.split(" / ")[0],
+    level,
+    search: fold(es + "\n" + en),
+  }));
+  const exact = (w) => key(w.pos, w.sourceEs ?? w.es, w.en);
+  const anchor = (w) => key(w.pos, w.sourceEs ?? w.es, w.category, w.level);
   if (buckets(words, exact).size !== words.length)
     throw Error("Ambiguous identity");
   const previous = new Map(old.map((w) => [exact(w), w]));
@@ -126,10 +162,7 @@ export function select(words, filters, h, q = "") {
       [w.pos],
       [w.major],
       [w.category],
-      [
-        ["未判定", "苦手", "克服"][state & 3],
-        state & 4 ? "学習済み" : "未学習",
-      ],
+      [...(state & 1 ? ["苦手"] : []), state & 4 ? "学習済み" : "未学習"],
     ];
     let misses = 0,
       failed = -1;
@@ -172,8 +205,10 @@ export function quizEngine(words, front) {
   const back = front === "es" ? "en" : "es";
   const index = new Map();
   const candidates = words.map((w) => {
-    const q = variants(w[front]),
-      a = variants(w[back]);
+    const aliases = (l) =>
+      l === "es" ? [...new Set(forms(w.es).flatMap(variants))] : variants(w.en);
+    const q = aliases(front),
+      a = aliases(back);
     for (const t of q) {
       if (!index.has(t)) index.set(t, new Set());
       for (const x of a) index.get(t).add(x);
@@ -271,7 +306,7 @@ export function optionsFor(words) {
     ...fields
       .slice(1, 4)
       .map((k) => [...new Set(words.map((w) => w[k]))].sort()),
-    ["未判定", "苦手", "克服", "未学習", "学習済み"],
+    ["苦手", "未学習", "学習済み"],
   ];
 }
 export function validate(s, words) {
@@ -290,7 +325,7 @@ export function validate(s, words) {
     !record(s.h) ||
     !record(s.positions) ||
     !Object.entries(s.h).every(
-      ([id, v]) => ids.has(id) && [0, 1, 2, 4, 5, 6].includes(v),
+      ([id, v]) => ids.has(id) && [0, 1, 4, 5].includes(v),
     ) ||
     !Object.entries(s.positions).every(
       ([mode, id]) => modes.includes(mode) && ids.has(id),

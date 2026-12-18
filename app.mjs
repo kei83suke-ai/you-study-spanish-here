@@ -1,3 +1,4 @@
+import { forDisplay, transition, migrate } from "./forms.mjs";
 import {
   fields,
   select,
@@ -84,14 +85,13 @@ let s = initial(),
   undo,
   offline = false,
   flips = new Set(),
-  gridBack = false,
   quiz = {},
   notice,
   filterIndex = 0,
   loaded = false;
 const other = () => (s.front === "en" ? "es" : "en");
 const mark = (w) => s.h[w.id] || 0;
-const status = (w) => mark(w) & 3;
+const status = (w) => mark(w) & 1;
 const selected = () =>
   select(words, s.filters, s.h, page === "search" ? query : "");
 const current = () => deck[i];
@@ -161,7 +161,7 @@ function filters() {
   const k = fields[filterIndex],
     values = s.filters[k];
   dialog.innerHTML = `<div class="row"><strong>絞り込み　${count(result.length)} 語</strong>${btn("resetFilters", "リセット")}</div><div class="chips">${labels.map((l, j) => btn("tab:" + j, l + " " + s.filters[fields[j]].length, filterIndex === j ? "primary" : "")).join("")}</div>
- <div class="row">${btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
+ <div class="row">${k === "status" ? btn("none", "全件", values.length ? "" : "on") : btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
    filterIndex
  ]
    .map((v, j) => {
@@ -175,6 +175,21 @@ function filters() {
      );
    })
    .join("")}</div>${btn("apply", "条件を反映", "primary wide")}`;
+}
+// One session-scoped face per stable ID across grid, cards and settings.
+function saveFaces() {
+  try {
+    sessionStorage.setItem("yssh.faces", JSON.stringify([s.front, [...flips]]));
+  } catch {}
+}
+function loadFaces() {
+  try {
+    const [front, ids] = JSON.parse(
+      sessionStorage.getItem("yssh.faces") || "[]",
+    );
+    if (front === s.front && Array.isArray(ids))
+      flips = new Set(ids.filter((id) => byId.has(id)));
+  } catch {}
 }
 function start(mode, resume = false, id, source) {
   stop();
@@ -192,8 +207,7 @@ function start(mode, resume = false, id, source) {
   );
   const anchor = deck[i].id;
   if (mode === "grid") i -= i % 60;
-  back = gridBack = false;
-  flips.clear();
+  back = mode === "cards" && flips.has(anchor);
   page = s.last = mode;
   if (mode === "quiz") quiz = {};
   s.positions[mode] = anchor;
@@ -202,7 +216,7 @@ function start(mode, resume = false, id, source) {
   scrollTo(0, 0);
   if (mode === "grid" && resume)
     document.querySelector('[data-id="' + anchor + '"]')?.scrollIntoView();
-  if (mode === "cards" && s.autoStart) run();
+  if (mode === "cards" && s.autoStart && !resume && !id) run();
 }
 function position() {
   s.positions[page] = current().id;
@@ -212,13 +226,14 @@ function move(n) {
   const target = i + n;
   if (target < 0 || target >= deck.length) return false;
   i = target;
-  back = false;
+  back = page === "cards" && flips.has(current().id);
   position();
   render();
   return true;
 }
+const weakClass = (w) => (status(w) ? "is-weak" : "");
 function tags(w) {
-  return `<small>${w.level}　${esc(w.pos)} ${["", "・苦手", "・克服"][status(w)]}</small>`;
+  return `<small>${w.level}　${esc(w.pos)} ${status(w) ? '<span class="weak-label">・苦手</span>' : ""}</small>`;
 }
 function marks(w, tiny = false) {
   return [1, 2]
@@ -239,7 +254,7 @@ function player() {
     l = back ? other() : s.front,
     listening = page === "listen";
   return `<div class="row"><b>${i + 1} / ${count(deck.length)}</b>${!listening ? ib("focus", "expand", s.focus ? "集中解除" : "集中モード") : btn("repeat", s.repeat ? "リピート ✓" : "リピート")}</div>${bar(i + 1, deck.length)}
- <section class="big ${back && !listening ? "back" : ""}">${tags(w)}
+ <section class="big ${weakClass(w)} ${back && !listening ? "back" : ""}">${tags(w)}
  ${listening ? [s.front, other()].map((lang) => `<div lang="${lang}">${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button data-do="flip" lang="${l}">${esc(w[l])}</button><div>${langs[l]} ${audio(w, l)}</div>`}</section>
  <div class="row controls">${ib("prev", "left", "前へ")}${listening ? ib("play", playing ? "pause" : "play", playing ? "一時停止" : "再生", "primary round") : marks(w)}${ib("next", "right", "次へ")}</div>
  <div class="row">${listening ? marks(w) : btn("play", icon(playing ? "pause" : "play") + (playing ? "停止" : "自動送り"))}${!s.focus || listening ? btn("settings", "速度 " + s.speed + "× ・間隔") : ""}</div>`;
@@ -253,8 +268,8 @@ function list() {
  ${search ? "" : btn("invert", "一括反転", "wide")}<div class="${search ? "results" : "grid"}">${rows
    .slice(i, i + 60)
    .map((w) => {
-     const l = gridBack !== flips.has(w.id) ? other() : s.front;
-     return `<article data-id="${w.id}" class="${!search && l !== s.front ? "back" : ""}">${tags(w)}
+     const l = flips.has(w.id) ? other() : s.front;
+     return `<article data-id="${w.id}" class="${weakClass(w)} ${!search && l !== s.front ? "back" : ""}">${tags(w)}
  ${search ? [s.front, other()].map((lang) => `<div>${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button class="word" data-do="turn:${w.id}" lang="${l}">${esc(w[l])}</button>`}
  <footer>${search ? "" : audio(w, l)}${ib("large:" + w.id, "expand", "大画面へ")}${marks(w, !search)}</footer></article>`;
    })
@@ -268,7 +283,7 @@ function question() {
   if (quiz.done)
     return `<section class="panel"><h2>${quiz.total - quiz.errors.length} / ${quiz.total} 問正解</h2><p>スキップ　${quiz.skipped} 件</p>${quiz.errors.length ? btn("bulk", "間違えた単語を苦手に登録", "rust") + quiz.errors.map((w) => `<p>${esc(w.en)}　/　${esc(w.es)} ${audio(w, other())}</p>`).join("") : ""}${btn("again", "もう一度", "wide")}</section>`;
   const w = current();
-  return `<section class="panel"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${esc(w[s.front])} ${audio(w, s.front)}</h2>${tags(w)}
+  return `<section class="panel ${weakClass(w)}"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${esc(w[s.front])} ${audio(w, s.front)}</h2>${tags(w)}
  ${quiz.choices.map((d, j) => btn("answer:" + j, (quiz.answer ? (d === w ? "✓ 正解　" : d === quiz.answer ? "×　" : "") : "") + esc(d[other()]), "wide " + (quiz.answer && d === w ? "on" : ""), !!quiz.answer)).join("")}
  ${quiz.answer ? `<div class="row">${audio(w, other())}${marks(w)}${btn("advance", "次へ", "primary")}</div>` : ""}${btn("end", "結果を見る")}</section>`;
 }
@@ -291,7 +306,7 @@ function stats() {
   const block = (title, rows) => {
     const total = rows.length,
       studied = rows.filter((w) => mark(w) & 4).length;
-    return `<div class="summary"><strong>${esc(title)}</strong>${count(studied)} / ${count(total)}　${Math.round((studied * 100) / (total || 1))}%</div>${bar(studied, total)}<small>未学習 ${total - studied}　学習済み ${studied}　苦手 ${rows.filter((w) => status(w) === 1).length}　克服 ${rows.filter((w) => status(w) === 2).length}</small>`;
+    return `<div class="summary"><strong>${esc(title)}</strong>${count(studied)} / ${count(total)}　${Math.round((studied * 100) / (total || 1))}%</div>${bar(studied, total)}<small>未学習 ${total - studied}　学習済み ${studied}　苦手 ${rows.filter((w) => status(w) === 1).length}</small>`;
   };
   return (
     `<section class="panel">${block("全体", words)}</section>` +
@@ -308,7 +323,7 @@ function stats() {
             .join("")}</details>`,
       )
       .join("") +
-    `<section class="panel"><h3>苦手・克服</h3>${["苦手", "克服"]
+    `<section class="panel"><h3>苦手登録数</h3>${["苦手"]
       .map((t, j) => {
         const n = words.filter((w) => status(w) === j + 1).length;
         return `${t}　${n} 語　${Math.round((n * 100) / (words.length || 1))}%${bar(n, words.length)}`;
@@ -347,7 +362,7 @@ function settings() {
    "解答の回数",
    [1, 2, 3].map((n) => [n, n + "回"]),
  )}</section>
- <section class="panel"><h3>データ管理</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
+ <section class="panel"><h3>データ管理 · v1.0.1</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
  <small>Spanish Vocabulary Master ・本人専用<br>再配布不可 ・権利確認未了<br>${count(words.length)} 語　${version.slice(0, 12)}</small>
  ${fileInput("data", "語彙データを読み込み・更新")}${btn("backup", "履歴のバックアップ", "wide")}${fileInput("restore", "バックアップを復元")}${btn("reset", "学習履歴をリセット", "wide rust")}<p>履歴ファイルは非公開で保管してください。語彙データは含まれません。</p></section>`;
 }
@@ -374,7 +389,7 @@ function render() {
       ? ""
       : `<header>${top}${page === "settings" ? btn("return", "戻る") : ib("settings", "settings", "設定")}</header>`) +
     content +
-    (undo ? btn("undo", "登録を取り消す", "undo") : "") +
+    (undo ? btn("undo", "操作を取り消す", "undo") : "") +
     (focus
       ? ""
       : `<nav>${["home", "study", "search", "stats"].map((k, j) => btn(k, icon(k === "study" ? "cards" : k) + ["ホーム", "学習", "検索", "進捗"][j], page === k || (k === "study" && modes[page]) ? "selected" : "")).join("")}</nav>`);
@@ -407,15 +422,17 @@ async function run() {
       await wait(s.gap);
     } else {
       if (!back) {
-        if (s.auto) await say(s.front);
+        if (s.auto && !(await say(s.front))) break;
         if (runId !== epoch) return;
         await wait(s.flip);
         if (runId !== epoch) return;
         back = true;
+        flips.add(w.id);
+        saveFaces();
         seen(w);
         render();
-        if (s.auto) await say(other());
       }
+      if (s.auto && !(await say(other()))) break;
       if (runId !== epoch) return;
       await wait(s.next);
     }
@@ -433,11 +450,35 @@ async function run() {
     render();
   }
 }
-function setMark(list, n) {
-  undo = list.map((w) => [w, status(w)]);
-  for (const w of list) s.h[w.id] = (mark(w) & 4) | n;
+function refreshMarks() {
+  if (
+    ["grid", "cards", "listen"].includes(page) &&
+    s.filters.status.includes("苦手")
+  ) {
+    const id = current()?.id;
+    deck = selected().result;
+    if (s.seed) shuffle(deck, s.seed);
+    if (!deck.length) {
+      stop();
+      page = "study";
+      i = 0;
+    } else {
+      const match = deck.findIndex((w) => w.id === id);
+      i = match >= 0 ? match : Math.min(i, deck.length - 1);
+      if (page === "grid") i -= i % 60;
+      back = flips.has(current().id);
+      s.positions[page] = current().id;
+    }
+  }
   save();
   render();
+}
+function setMark(list, n) {
+  list = list.filter((w) => mark(w) !== transition(mark(w), n));
+  if (!list.length) return;
+  undo = list.map((w) => [w, status(w)]);
+  for (const w of list) s.h[w.id] = transition(mark(w), n);
+  refreshMarks();
 }
 let from = "home",
   oldFilters;
@@ -496,7 +537,7 @@ document.addEventListener("click", (e) => {
       dialog.close();
       i = 0;
       save();
-      if (modes[page]) start(page);
+      if (modes[page]) start(page, true);
       else render();
     } else {
       const y = $(".scroll").scrollTop;
@@ -506,8 +547,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (cmd === "direction" || cmd === "shuffle") {
-    if (cmd === "direction") s.front = other();
-    else s.seed = s.seed ? 0 : 1 + Math.floor(Math.random() * 4294967294);
+    if (cmd === "direction") {
+      s.front = other();
+      flips.clear();
+      saveFaces();
+    } else s.seed = s.seed ? 0 : 1 + Math.floor(Math.random() * 4294967294);
     save();
     if (modes[page]) start(page);
     else render();
@@ -517,8 +561,7 @@ document.addEventListener("click", (e) => {
   if (cmd === "undo") {
     for (const [w, v] of undo) s.h[w.id] = (mark(w) & 4) | v;
     undo = null;
-    save();
-    render();
+    refreshMarks();
     return;
   }
   if (cmd === "sound") return speak(byId.get(id)[a], a, s, notify);
@@ -537,11 +580,11 @@ document.addEventListener("click", (e) => {
   }
   if (cmd === "flip" || cmd === "turn") {
     const w = a ? byId.get(a) : current();
-    if (a) {
-      if (flips.has(a)) flips.delete(a);
-      else flips.add(a);
-    } else back = !back;
-    const answer = a ? gridBack !== flips.has(a) : back;
+    const answer = !flips.has(w.id);
+    if (answer) flips.add(w.id);
+    else flips.delete(w.id);
+    if (!a) back = answer;
+    saveFaces();
     if (answer) seen(w);
     render();
     const lang = answer ? other() : s.front;
@@ -556,8 +599,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (cmd === "invert") {
-    gridBack = !gridBack;
-    flips.clear();
+    const toBack = deck.some((w) => !flips.has(w.id));
+    for (const w of deck)
+      if (toBack) flips.add(w.id);
+      else flips.delete(w.id);
+    saveFaces();
     render();
     return;
   }
@@ -605,9 +651,7 @@ document.addEventListener("click", (e) => {
   if (cmd === "backup") backup();
   if (
     cmd === "reset" &&
-    confirm(
-      "学習済み・苦手・克服と再開位置を消去します。バックアップ済みですか？",
-    ) &&
+    confirm("学習済み・苦手と再開位置を消去します。バックアップ済みですか？") &&
     confirm("学習履歴を削除しますか？")
   )
     replace({ ...s, h: {}, positions: {}, last: "cards" });
@@ -641,15 +685,16 @@ main.addEventListener(
       Math.abs(dx) > 60 &&
       Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - touch.clientY)
     ) {
+      if (e.cancelable) e.preventDefault();
       stop();
       move(dx < 0 ? 1 : -1);
       render();
     }
   },
-  { passive: true },
+  { passive: false },
 );
 const identityKey = (w) =>
-  JSON.stringify([w.pos, w.es, w.category, w.level]).normalize();
+  JSON.stringify([w.pos, w.sourceEs ?? w.es, w.category, w.level]).normalize();
 async function reconcile(data) {
   const state = data.state;
   const ids = new Set([
@@ -718,7 +763,7 @@ async function backup() {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 function loadData(data) {
-  words = data.words;
+  words = data.words.map(forDisplay);
   version = data.version;
   byId = new Map(words.map((w) => [w.id, w]));
   options = optionsFor(words);
@@ -728,6 +773,10 @@ async function replace(state, data) {
     await write(state, data);
     if (data) loadData(data);
     s = state;
+    if (!data) {
+      flips.clear();
+      saveFaces();
+    }
     from = "home";
     query = "";
     deck = [];
@@ -743,6 +792,10 @@ document.onchange = async (e) => {
     k = el.dataset.key;
   stop();
   if (k) {
+    if (k === "front") {
+      flips.clear();
+      saveFaces();
+    }
     s[k] =
       el.type === "checkbox"
         ? el.checked
@@ -766,6 +819,7 @@ document.onchange = async (e) => {
         words: items,
         changes,
         version: v,
+        revised,
       } = await prepare(parse(text), words);
       for (let j = 0; j < changes.length; j += 8) {
         if (
@@ -781,7 +835,7 @@ document.onchange = async (e) => {
       }
       if (
         !confirm(
-          `Spanish Vocabulary Master\n${items.length} 語を端末内に保存します。履歴は維持されます。`,
+          `Spanish Vocabulary Master\n${revised ? "語形変更 " + revised + " 件。" : ""}${items.length} 語を端末内に保存します。履歴は維持されます。`,
         )
       )
         return;
@@ -807,6 +861,7 @@ document.onchange = async (e) => {
       const data = JSON.parse(payload);
       if (!/^[a-f0-9]{32}$/.test(data.version)) throw Error();
       if (data.state?.format !== s.format) throw Error();
+      data.state = migrate(data.state);
       await reconcile(data);
       const state = validate(data.state, words);
       const lost = Object.keys(s.h).filter(
@@ -855,7 +910,12 @@ async function init() {
       loadData(data);
     }
     const state = await read("state");
-    if (state) s = validate(state, words);
+    if (state) {
+      s = validate(migrate(state), words);
+      if (JSON.stringify(state) !== JSON.stringify(s))
+        await write(s, undefined, true);
+    }
+    loadFaces();
     loaded = true;
     render();
   } catch {

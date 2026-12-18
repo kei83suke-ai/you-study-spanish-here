@@ -16,7 +16,9 @@ const rows = parse(fs.readFileSync(process.argv[2], "utf8"));
 const { words } = await prepare(rows);
 const s = initial();
 assert.equal(s.seed, 0);
-assert.ok(words.every((w, i) => w.es === rows[i + 1][1] && w.en === rows[i + 1][2]));
+assert.ok(
+  words.every((w, i) => w.es === rows[i + 1][1] && w.en === rows[i + 1][2]),
+);
 const regular = select(words, s.filters, s.h).result;
 assert.ok(shuffle(regular, 42).some((w, i) => w !== words[i]));
 assert.deepEqual(select(words, s.filters, s.h).result, words);
@@ -24,8 +26,7 @@ assert.equal(fold("ÁéíóüÑ"), "aeiouñ");
 assert.notEqual(fold("ñ"), fold("n"));
 assert.equal(new Set(shuffle([...words], 42)).size, words.length);
 const opts = optionsFor(words);
-for (let i = 0; i < words.length; i++)
-  s.h[words[i].id] = [0, 1, 2, 4, 5, 6][i % 6];
+for (let i = 0; i < words.length; i++) s.h[words[i].id] = [0, 1, 4, 5][i % 4];
 validate(s, words);
 assert.throws(() => validate({ ...s, h: { x: 4 } }, words));
 assert.throws(() => validate({ ...s, format: "other" }, words));
@@ -40,7 +41,7 @@ for (let i = 0; i < 30; i++) {
   const values = (w, k) =>
     k === "status"
       ? [
-          ["未判定", "苦手", "克服"][s.h[w.id] & 3],
+          ...(s.h[w.id] & 1 ? ["苦手"] : []),
           s.h[w.id] & 4 ? "学習済み" : "未学習",
         ]
       : [w[k]];

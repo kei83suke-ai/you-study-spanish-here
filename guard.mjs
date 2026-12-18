@@ -13,9 +13,12 @@ const allowed = new Set([
   "app.webmanifest",
   "sw.js",
   "core.mjs",
+  "forms.mjs",
   "app.mjs",
   "device.mjs",
   "verify.mjs",
+  "regression.test.mjs", "RULES.md",
+  "browser_test.py",
   "build.mjs",
 ]);
 const sensitive = [
