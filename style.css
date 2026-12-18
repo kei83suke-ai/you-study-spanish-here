@@ -2,11 +2,11 @@
   box-sizing: border-box;
 }
 :root {
-  --bg: #f7f5ed;
+  --bg: #f3f5ee;
   --paper: #fff;
-  --ink: #232d27;
-  --green: #285b49;
-  --muted: #586c60;
+  --ink: #153b34;
+  --green: #124d41;
+  --muted: #46665e;
   --rust: #a6583e;
   --clay: #f0e1d8;
   --sage: #e3ede0;
@@ -14,8 +14,8 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #17211c;
-  --paper: #26362d;
+  --bg: #122623;
+  --paper: #25332f;
   --ink: #eff3eb;
   --green: #a4c7b0;
   --muted: #bbcbbf;
@@ -27,8 +27,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
-    --bg: #17211c;
-    --paper: #26362d;
+    --bg: #122623;
+    --paper: #25332f;
     --ink: #eff3eb;
     --green: #a4c7b0;
     --muted: #bbcbbf;
@@ -133,7 +133,7 @@ svg {
   outline: 2px solid var(--rust);
 }
 .hero {
-  background: #285b49 url("hills.svg") no-repeat right bottom;
+  background: #124d41 url("hills.svg") no-repeat right bottom;
   background-size: auto 100%;
   border-radius: 24px;
   color: white;
@@ -141,7 +141,7 @@ svg {
 }
 .hero div {
   padding: 32px 5%;
-  background: linear-gradient(90deg, #285b49 35%, transparent 72%);
+  background: linear-gradient(90deg, #124d41 35%, transparent 72%);
 }
 .hero h2 {
   font-size: clamp(22px, 4vw, 32px);
@@ -159,8 +159,8 @@ svg {
 }
 .white,
 .hero .file {
-  background: #f7f5ed;
-  color: #285b49;
+  background: #f3f5ee;
+  color: #124d41;
   padding-inline: 22px;
 }
 h3 {
@@ -453,8 +453,8 @@ summary {
     padding: 21px 16px;
     background: linear-gradient(
       90deg,
-      #285b49 18%,
-      #285b49cc 47%,
+      #124d41 18%,
+      #124d41cc 47%,
       transparent 90%
     );
   }
@@ -556,20 +556,23 @@ body:has(dialog[open]) {
   overflow: hidden;
 }
 :root {
-  --weak-bg: #dce9db;
-  --weak-line: #91ae94;
-  --answer-bg: #eef3f5;
+  --weak-back: #ffc9bd;
+  --weak-bg: #ffe3dc;
+  --weak-line: #cc7862;
+  --answer-bg: #ddefe4;
 }
 :root[data-theme="dark"] {
-  --weak-bg: #365541;
-  --weak-line: #86b994;
-  --answer-bg: #2b3c42;
+  --weak-back: #784039;
+  --weak-bg: #592f35;
+  --weak-line: #cc7862;
+  --answer-bg: #203d55;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
-    --weak-bg: #365541;
-    --weak-line: #86b994;
-    --answer-bg: #2b3c42;
+    --weak-back: #784039;
+    --weak-bg: #592f35;
+    --weak-line: #cc7862;
+    --answer-bg: #203d55;
   }
 }
 .big.back,
@@ -592,5 +595,55 @@ article button.word {
   color: var(--ink);
   font-weight: 600;
 }
-.weak-label { white-space: nowrap; }
-.grid small .weak-label { display: inline-block; }
+.weak-label {
+  white-space: nowrap;
+}
+.grid small .weak-label {
+  display: inline-block;
+}
+.big.is-weak.back,
+article.is-weak.back {
+  background: var(--weak-back);
+}
+.big small,
+article small,
+.big.is-weak small,
+article.is-weak small,
+.is-weak .weak-label,
+.uk {
+  color: var(--ink);
+}
+.uk,
+.word strong {
+  display: block;
+  margin-top: 0.65em;
+}
+.uk,
+.big [lang="en"] {
+  font-size: clamp(18px, 2.3vw, 26px);
+  font-weight: 400;
+}
+.grid .uk {
+  font-size: clamp(14px, 1.8vw, 20px);
+}
+.word,
+.big button[lang] {
+  flex-direction: column;
+}
+#sheet,
+#client {
+  max-width: 54%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  border-radius: 10px;
+}
+@media (min-width: 740px) {
+  .big {
+    min-height: 49dvh;
+  }
+  .controls button {
+    min-height: 60px;
+  }
+}

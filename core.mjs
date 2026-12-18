@@ -206,7 +206,14 @@ export function quizEngine(words, front) {
   const index = new Map();
   const candidates = words.map((w) => {
     const aliases = (l) =>
-      l === "es" ? [...new Set(forms(w.es).flatMap(variants))] : variants(w.en);
+      l === "es"
+        ? [...new Set(forms(w.es).flatMap(variants))]
+        : l === "ja"
+          ? [
+              ...variants(w.ja.replace(/[、／]/g, ",")),
+              ...variants(w.en).map((x) => "en:" + x),
+            ]
+          : variants(w.en);
     const q = aliases(front),
       a = aliases(back);
     for (const t of q) {
@@ -310,6 +317,7 @@ export function optionsFor(words) {
   ];
 }
 export function validate(s, words) {
+  const vol = s?.format === "YSSH-Vol1";
   const ids = new Set(words.map((w) => w.id)),
     options = optionsFor(words);
   const shape = (a, b) =>
@@ -320,8 +328,8 @@ export function validate(s, words) {
   const record = (x) => x && typeof x === "object" && !Array.isArray(x);
   const modes = ["cards", "grid", "listen", "quiz"];
   if (
-    !shape(s, initial()) ||
-    s.format !== "YSSH-1" ||
+    !shape(s, vol ? { ...initial(), ja: "" } : initial()) ||
+    (!vol && s.format !== "YSSH-1") ||
     !record(s.h) ||
     !record(s.positions) ||
     !Object.entries(s.h).every(
@@ -337,7 +345,9 @@ export function validate(s, words) {
         s.filters[k].length <= options[i].length &&
         s.filters[k].every((v) => options[i].includes(v)),
     ) ||
-    !["en", "es"].includes(s.front) ||
+    (vol
+      ? s.front !== "ja" || typeof s.ja !== "string" || s.ja.length > 1024
+      : !["en", "es"].includes(s.front)) ||
     !["system", "light", "dark"].includes(s.theme) ||
     !modes.includes(s.last) ||
     !["auto", "focus", "repeat", "autoStart"].every(

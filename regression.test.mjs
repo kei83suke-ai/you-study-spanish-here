@@ -133,3 +133,116 @@ test("speech sequencing, interruption, rapid switch", async () => {
   assert(await next);
   assert(!log.includes("niña"));
 });
+
+import { header, stage, fetchVersion, fresh } from "./volume.mjs";
+const item = (id, major = "基本") => [
+  id,
+  "テスト" + id,
+  "es" + id,
+  "en" + id,
+  "名詞",
+  "A1",
+  "高",
+  major,
+];
+test("Vol1 stable IDs, edit, order, addition and candidate quarantine", async () => {
+  const before = await stage([
+    header,
+    item("AA"),
+    item("BB"),
+    item("CC", "照合候補"),
+  ]);
+  const edit = item("AA");
+  edit[1] = "変更";
+  const next = await stage(
+    [header, item("BB"), edit, item("DD"), item("CC")],
+    before,
+  );
+  assert.equal(next.cards[0], before.cards[1]);
+  assert.equal(next.cards[1].ja, "変更");
+  assert.deepEqual([next.added, next.changed, next.held], [1, 1, 1]);
+  assert.equal(next.cards[3].major, "照合候補");
+  const s = fresh();
+  s.h.AA = 5;
+  s.positions.cards = "AA";
+  assert.equal(validate(s, next.cards).h.AA, 5);
+  for (const rows of [
+    [],
+    [item("AA")],
+    [item("AA"), item("AA")],
+    [item("ZZ", "不正")],
+    [["ZZ"]],
+  ])
+    await assert.rejects(stage([header, ...rows], before));
+});
+test("Vol1 race retry and unavailable sync", async () => {
+  const rows = [header, item("AA")];
+  const series = ["1", rows, "2", "2", rows, "2"];
+  const next = await fetchVersion(async () => series.shift());
+  assert.equal(next.rev, "2");
+  assert.equal(
+    (
+      await fetchVersion(async (values) => {
+        assert.ok(!values);
+        return "2";
+      }, next)
+    ).cards,
+    next.cards,
+  );
+  for (const reason of ["offline", "401"])
+    await assert.rejects(
+      fetchVersion(async () => {
+        throw Error(reason);
+      }, next),
+    );
+  assert.deepEqual(forms("Muy bien, gracias"), ["Muy bien, gracias"]);
+  assert.deepEqual(forms("el niño, la niña"), ["el niño", "la niña"]);
+});
+test("Gender pairs within expressions", () => {
+  assert.equal(forms("Estoy contento, Estoy contenta").length, 2);
+  assert.equal(forms("nuevos, nuevas").length, 2);
+  assert.equal(forms("Hola, por favor").length, 1);
+});
+test("Google mock — expired session and network failure retain old data", async () => {
+  const { connect, download, active } = await import("./volume.mjs");
+  const before = await stage([header, item("AA")]);
+  const prev = globalThis.window,
+    net = globalThis.fetch;
+  try {
+    globalThis.window = {
+      google: {
+        accounts: {
+          oauth2: {
+            initTokenClient: ({ callback }) => ({
+              requestAccessToken() {
+                callback(
+                  Object.fromEntries([
+                    ["access_token", "test"],
+                    ["expires_in", 3600],
+                  ]),
+                );
+              },
+            }),
+          },
+        },
+      },
+    };
+    connect(
+      "demo",
+      () => {},
+      () => assert.fail(),
+    );
+    assert.ok(active());
+    globalThis.fetch = async () => {
+      throw Error("offline");
+    };
+    await assert.rejects(download("demo", before), /offline/);
+    globalThis.fetch = async () => new Response("", { status: 401 });
+    await assert.rejects(download("demo", before), /401/);
+    assert.ok(!active());
+    assert.equal(before.cards[0].id, "AA");
+  } finally {
+    globalThis.window = prev;
+    globalThis.fetch = net;
+  }
+});

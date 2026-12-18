@@ -19,3 +19,4 @@
 !/regression.test.mjs
 !/RULES.md
 !/browser_test.py
+!/volume.mjs

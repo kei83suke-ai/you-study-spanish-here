@@ -13,6 +13,27 @@ function feminine(word) {
   return null;
 }
 export function forms(text) {
+  const pair = text.toLowerCase().split(/\s*,\s*/);
+  if (pair.length === 2 && pair[0] === pair[1]) return [text.split(",")[0]];
+  // Only split coordinated gender variants, not commas in sentences.
+  const stem = (value) =>
+    value.replace(/\bel\b/gu, "la").replace(/[oa]s?(?=[^\p{L}]|$)/gu, "a");
+  const coordinated = pair.some(
+    (v, i) => i > 0 && stem(v) === stem(pair[i - 1]),
+  );
+  if (
+    !coordinated &&
+    !/^(?:ese|este|aquel|cualquier),/i.test(text) &&
+    pair.length > 1 &&
+    !text.includes("/") &&
+    !(
+      pair.length === 2 &&
+      ((/^el /.test(pair[0]) && /^la /.test(pair[1])) ||
+        feminine(pair[0]) === pair[1] ||
+        (pair[0] === "rey" && pair[1] === "reina"))
+    )
+  )
+    return [text];
   const out = [];
   for (const part of text.normalize().split(/\s*,\s*/)) {
     const dual = /^el\s*\/\s*la\s+(.+)$/iu.exec(part);

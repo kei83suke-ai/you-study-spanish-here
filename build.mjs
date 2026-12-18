@@ -14,6 +14,7 @@ const assets = [
   "audit.mjs",
   "app.mjs",
   "device.mjs",
+  "volume.mjs",
 ];
 const sizes = [180, 192, 512];
 const generated = [...sizes.map(n => "icon-" + n + ".png"), ".nojekyll"];
