@@ -64,6 +64,7 @@ export function silence() {
   window.speechSynthesis?.cancel();
 }
 export async function speak(text, lang, s, notify) {
+  if (!["es", "en"].includes(lang)) return false;
   silence();
   const run = generation,
     parts = lang === "es" ? forms(text) : [text];
@@ -87,7 +88,7 @@ function speakOne(text, lang, s, notify) {
     voice = list.find((v) => v.voiceURI === s[lang]) || list[0];
   if (!voice) {
     notify(
-      (lang === "es" ? "スペイン語" : lang === "ja" ? "日本語" : "英語") +
+      (lang === "es" ? "スペイン語" : "英語") +
         "の端末内音声を端末の設定で追加してください",
     );
     return Promise.resolve(false);
@@ -133,24 +134,24 @@ export function commitVolume(state, next, old) {
     try {
       const store = tx.objectStore("data");
       for (const card of cards)
-        if (prior.get(card.id) !== card) store.put(card, "vol1:" + card.id);
-      store.put({ ...meta, order: cards.map((w) => w.id) }, "vol1");
-      tx.objectStore("state").put(state, "vol1");
+        if (prior.get(card.id) !== card) store.put(card, "vol2:" + card.id);
+      store.put({ ...meta, order: cards.map((w) => w.id) }, "vol2");
+      tx.objectStore("state").put(state, "vol2");
     } catch (error) {
       tx.abort();
       reject(error);
     }
   });
 }
-export async function readVolume() {
-  const meta = await read("data", "vol1");
+export async function readVolume(key = "vol2") {
+  const meta = await read("data", key);
   if (!meta) return;
   const { order, ...rest } = meta;
   const list = await new Promise((resolve, reject) => {
     const req = db
       .transaction("data")
       .objectStore("data")
-      .getAll(IDBKeyRange.bound("vol1:", "vol1;"));
+      .getAll(IDBKeyRange.bound(key + ":", key + ";"));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });

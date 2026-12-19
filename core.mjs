@@ -1,7 +1,7 @@
 import { forms } from "./forms.mjs";
 import { audit } from "./audit.mjs";
 export const levels = ["A1", "A2", "B1", "B2", "C1", "C2"];
-export const fields = ["level", "pos", "major", "category", "status"];
+export const fields = ["level", "pos", "major", "category", "status", "topic"];
 export const fold = (s) =>
   s
     .toLowerCase()
@@ -163,10 +163,11 @@ export function select(words, filters, h, q = "") {
       [w.major],
       [w.category],
       [...(state & 1 ? ["苦手"] : []), state & 4 ? "学習済み" : "未学習"],
+      [w.topic],
     ];
     let misses = 0,
       failed = -1;
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < fields.length; i++)
       if (groups[i].size && !values[i].some((v) => groups[i].has(v))) {
         misses++;
         failed = i;
@@ -202,7 +203,7 @@ const variants = (s) => [
   ),
 ];
 export function quizEngine(words, front) {
-  const back = front === "es" ? "en" : "es";
+  const back = front === "es" ? (words[0]?.ja ? "ja" : "en") : "es";
   const index = new Map();
   const candidates = words.map((w) => {
     const aliases = (l) =>
@@ -210,7 +211,9 @@ export function quizEngine(words, front) {
         ? [...new Set(forms(w.es).flatMap(variants))]
         : l === "ja"
           ? [
-              ...variants(w.ja.replace(/[、／]/g, ",")),
+              ...variants(
+                w.ja.replace(/[、／]/g, ",").replace(/（[^）]*）/g, ""),
+              ),
               ...variants(w.en).map((x) => "en:" + x),
             ]
           : variants(w.en);
@@ -230,10 +233,12 @@ export function quizEngine(words, front) {
     };
   });
   const lookup = new Map(candidates.map((c) => [c.w.id, c]));
-  const pools = [(w) => w.category, (w) => w.major, () => "*"].map((fn) => {
-    const map = buckets(candidates, (c) => key(c.w.pos, fn(c.w), c.rank));
-    return (c, n) => map.get(key(c.w.pos, fn(c.w), n)) || [];
-  });
+  const pools = [(w) => w.category, (w) => w.topic ?? w.major, () => "*"].map(
+    (fn) => {
+      const map = buckets(candidates, (c) => key(c.w.pos, fn(c.w), c.rank));
+      return (c, n) => map.get(key(c.w.pos, fn(c.w), n)) || [];
+    },
+  );
   return (w) => {
     const c = lookup.get(w.id);
     if (!c.q.length || !c.a.length) return null;
@@ -314,6 +319,7 @@ export function optionsFor(words) {
       .slice(1, 4)
       .map((k) => [...new Set(words.map((w) => w[k]))].sort()),
     ["苦手", "未学習", "学習済み"],
+    [...new Set(words.map((w) => w.topic).filter(Boolean))].sort(),
   ];
 }
 export function validate(s, words) {
@@ -346,7 +352,9 @@ export function validate(s, words) {
         s.filters[k].every((v) => options[i].includes(v)),
     ) ||
     (vol
-      ? s.front !== "ja" || typeof s.ja !== "string" || s.ja.length > 1024
+      ? !["ja", "es"].includes(s.front) ||
+        typeof s.ja !== "string" ||
+        s.ja.length > 1024
       : !["en", "es"].includes(s.front)) ||
     !["system", "light", "dark"].includes(s.theme) ||
     !modes.includes(s.last) ||

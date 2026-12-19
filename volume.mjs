@@ -17,10 +17,59 @@ export function fresh() {
   state.front = "ja";
   state.ja = "";
   state.filters.level = ["A1"];
-  state.filters.major = ["基本"];
+  state.filters.major = [];
   return state;
 }
+export function upgrade(state) {
+  const copy = structuredClone(state);
+  if (
+    copy?.format === "YSSH-Vol1" &&
+    copy.filters &&
+    !("topic" in copy.filters)
+  ) {
+    copy.filters.topic = [];
+    copy.filters.category = [];
+    if (copy.filters.major?.length === 1 && copy.filters.major[0] === "基本")
+      copy.filters.major = [];
+  }
+  return copy;
+}
 export async function stage(rows, old) {
+  const linked = rows?.format === "YSSH-Cards2";
+  const edits = new Map(),
+    cats = new Map(),
+    verbs = {};
+  if (linked) {
+    const { categories, tables } = rows;
+    if (
+      categories?.[0]?.[0] !== "カードID" ||
+      tables?.[0]?.[0] !== "Infinitivo" ||
+      tables.length < 2
+    )
+      throw Error("分類・活用の見出しが不正です");
+    for (const [id, topic, category, lemma = "", patch] of categories.slice(
+      1,
+    )) {
+      if (!id || !topic || !category || cats.has(id))
+        throw Error("分類データが不正です");
+      if (patch) edits.set(id, JSON.parse(patch));
+      cats.set(id, { topic, category, lemma });
+    }
+    for (const row of tables.slice(1)) {
+      const [key] = row;
+      if (
+        !key ||
+        key in verbs ||
+        row.length !== 15 ||
+        row.some((x) => typeof x !== "string" || !x.trim()) ||
+        row.slice(3, 13).some((x, i) => x.split("|").length !== (i < 8 ? 6 : 2))
+      )
+        throw Error("活用データが不正です");
+      verbs[key] = row;
+    }
+    rows = rows.cards;
+  }
+
   if (
     !Array.isArray(rows) ||
     rows.length < 2 ||
@@ -76,8 +125,31 @@ export async function stage(rows, old) {
       basis,
       search: fold([ja, es, en].join("\n")),
     };
+    const edit = edits.get(id);
+    if (edit && JSON.stringify(edit[0]) === JSON.stringify(row.slice(1, 5))) {
+      for (const k of ["es", "en", "ja", "pos"])
+        if (typeof edit[1][k] === "string" && edit[1][k].trim())
+          w[k] = edit[1][k];
+      w.search = fold([w.ja, w.es, w.en].join("\n"));
+    }
     const prev = before.get(id);
     if (!prev) added++;
+    const entry = cats.get(id);
+    if (linked && !entry)
+      throw Error("分類がないIDがあります。旧版を維持します");
+    if (
+      entry?.lemma &&
+      (!Object.hasOwn(verbs, entry.lemma) || !w.pos.startsWith("動詞"))
+    )
+      throw Error("活用表との対応を確認してください");
+    Object.assign(
+      w,
+      entry ?? {
+        topic: prev?.topic || "同期待ち",
+        category: prev?.topic ? prev.category : "同期待ち",
+        lemma: prev?.lemma || "",
+      },
+    );
     if (prev?.major.endsWith("候補") && !major.endsWith("候補")) {
       held++;
       cards.push(prev);
@@ -95,7 +167,10 @@ export async function stage(rows, old) {
   if (!cards.some((w) => w.major === "基本")) throw Error("基本デッキが空です");
   return {
     cards,
-    version: await digest(JSON.stringify(cards)),
+    verbs: linked ? verbs : old?.verbs || {},
+    version: await digest(
+      JSON.stringify([cards, linked ? verbs : old?.verbs || {}]),
+    ),
     added,
     changed,
     held,
@@ -143,7 +218,7 @@ export async function download(id, old) {
     const url = values
       ? "https://sheets.googleapis.com/v4/spreadsheets/" +
         id +
-        "/values/Cards!A1:J"
+        "/values:batchGet?ranges=Cards!A1:J&ranges=Categories!A1:E&ranges=Conjugations!A1:O"
       : "https://www.googleapis.com/drive/v3/files/" + id + "?fields=version";
     const r = await fetch(url, {
       headers: { Authorization: ["Bearer", access].join(" ") },
@@ -156,6 +231,8 @@ export async function download(id, old) {
       throw Error("Google 接続を確認してください（" + r.status + "）");
     }
     const json = await r.json();
-    return values ? json.values : json.version;
+    if (!values) return json.version;
+    const [cards, categories, tables] = json.valueRanges.map((x) => x.values);
+    return { format: "YSSH-Cards2", cards, categories, tables };
   }, old);
 }

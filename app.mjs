@@ -1,3 +1,5 @@
+import { upgrade } from "./volume.mjs";
+import { openTable } from "./verbs.mjs";
 import { commitVolume, readVolume } from "./device.mjs";
 import { fresh, stage, download, connect, active } from "./volume.mjs";
 import { transition } from "./forms.mjs";
@@ -38,7 +40,6 @@ const paths = {
   sound: "M3 10h4l5-5v14l-5-5H3z M16 8q4 4 0 8M19 5q7 7 0 14",
   left: "M15 5l-7 7 7 7",
   right: "M9 5l7 7-7 7",
-  expand: "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6",
   play: "M6 4v16l13-8z",
   pause: "M8 4v16m8-16v16",
   filter: "M2 7h6m4 0h10M2 17h11m4 0h5M8 4h4v6H8zM13 14h4v6h-4z",
@@ -64,7 +65,14 @@ const names = {
   study: "学習",
 };
 const langs = { ja: "日本語", en: "英語", es: "スペイン語" },
-  labels = ["CEFR レベル", "品詞", "デッキ", "詳細ジャンル", "学習状態"];
+  labels = [
+    "CEFR レベル",
+    "品詞",
+    "デッキ",
+    "小カテゴリー",
+    "学習状態",
+    "大カテゴリー",
+  ];
 let s = fresh(),
   words = [],
   byId = new Map(),
@@ -84,7 +92,7 @@ let s = fresh(),
   notice,
   filterIndex = 0,
   loaded = false;
-const other = () => "es";
+const other = () => (s.front === "ja" ? "es" : "ja");
 const mark = (w) => s.h[w.id] || 0;
 const status = (w) => mark(w) & 1;
 const selected = () =>
@@ -98,7 +106,7 @@ function notify(msg) {
 }
 function save() {
   if (loaded)
-    write(s, undefined, false, "vol1").catch(() =>
+    write(s, undefined, false, "vol2").catch(() =>
       alert("保存失敗。空き容量を確認し、バックアップしてください。"),
     );
 }
@@ -152,17 +160,23 @@ function tiles() {
     .join("")}</div>`;
 }
 function toolbar() {
-  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("shuffle", s.seed ? "ランダム ✓" : "通常順", s.seed ? "on" : "")}</div>`;
+  return `<div class="row">${btn("filters", icon("filter") + "絞り込み " + count(selected().result.length))}${btn("direction", s.front === "ja" ? "日 → 西" : "西 → 日")}${btn("shuffle", s.seed ? "ランダム ✓" : "通常順", s.seed ? "on" : "")}</div>`;
 }
 function filters() {
   const { counts, result } = selected();
   const k = fields[filterIndex],
     values = s.filters[k];
-  dialog.innerHTML = `<div class="row"><strong>絞り込み　${count(result.length)} 語</strong>${btn("resetFilters", "リセット")}</div><div class="chips">${labels.map((l, j) => (j === 3 ? "" : btn("tab:" + j, l + " " + s.filters[fields[j]].length, filterIndex === j ? "primary" : ""))).join("")}</div>
- <div class="row">${k === "status" ? btn("none", "全件", values.length ? "" : "on") : btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
+  dialog.innerHTML = `<div class="row"><strong>絞り込み　${count(result.length)} 語</strong>${btn("resetFilters", "リセット")}</div><div class="chips">${[0, 1, 2, 5, 3, 4].map((j) => btn("tab:" + j, labels[j] + " " + s.filters[fields[j]].length, filterIndex === j ? "primary" : "")).join("")}</div>
+ <div class="row">${k === "status" || k === "major" ? btn("none", k === "major" ? "すべて" : "全件", values.length ? "" : "on") : btn("all", "一括選択")}${btn("none", "一括解除")}</div><div class="chips scroll">${options[
    filterIndex
  ]
    .map((v, j) => {
+     if (
+       k === "category" &&
+       s.filters.topic.length &&
+       !words.some((w) => w.category === v && s.filters.topic.includes(w.topic))
+     )
+       return "";
      const n = counts[filterIndex].get(v) || 0,
        active = values.includes(v);
      return btn(
@@ -249,14 +263,22 @@ function marks(w, tiny = false) {
     .join("");
 }
 const audio = (w, l) =>
-  ib("sound:" + l + ":" + w.id, "sound", langs[l] + "を再生");
+  l === "ja" ? "" : ib("sound:" + l + ":" + w.id, "sound", langs[l] + "を再生");
+const verbButton = (w) =>
+  w.pos.startsWith("動詞") && w.lemma && volume.verbs?.[w.lemma]
+    ? btn("verb:" + w.id, "活用表を見る", "verb-open")
+    : "";
+const face = (w, l) =>
+  esc(w[l]) + (l === "es" ? "<span class=uk>" + esc(w.en) + "</span>" : "");
+const sounds = (w) =>
+  '<div class="dual">西 ' + audio(w, "es") + " 英 " + audio(w, "en") + "</div>";
 function player() {
   const w = current(),
     l = back ? other() : s.front,
     listening = page === "listen";
-  return `<div class="row"><b>${i + 1} / ${count(deck.length)}</b>${!listening ? ib("focus", "expand", s.focus ? "集中解除" : "集中モード") : btn("repeat", s.repeat ? "リピート ✓" : "リピート")}</div>${bar(i + 1, deck.length)}
+  return `<div class="row"><b>${i + 1} / ${count(deck.length)}</b>${!listening ? btn("focus", s.focus ? "集中解除" : "集中モード") : btn("repeat", s.repeat ? "リピート ✓" : "リピート")}</div>${bar(i + 1, deck.length)}
  <section class="big ${weakClass(w)} ${back && !listening ? "back" : ""}">${tags(w)}
- ${listening ? ["ja", "es", "en"].map((lang) => `<div lang="${lang}">${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button data-do="flip" lang="${l}">${esc(w[l])}${back ? "<span class=uk>" + esc(w.en) + "</span>" : ""}</button><div>${langs[l]} ${audio(w, l)} ${back ? audio(w, "en") : ""}</div>`}</section>
+ ${listening ? (s.front === "es" ? ["es", "en", "ja"] : ["ja", "es", "en"]).map((lang) => `<div lang="${lang}">${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button data-do="flip" lang="${l}">${face(w, l)}</button>${l === "es" ? sounds(w) + verbButton(w) : ""}`}</section>
  <div class="row controls">${ib("prev", "left", "前へ")}${listening ? ib("play", playing ? "pause" : "play", playing ? "一時停止" : "再生", "primary round") : marks(w)}${ib("next", "right", "次へ")}</div>
  <div class="row">${listening ? marks(w) : btn("play", icon(playing ? "pause" : "play") + (playing ? "停止" : "自動送り"))}${!s.focus || listening ? btn("settings", "速度 " + s.speed + "× ・間隔") : ""}</div>`;
 }
@@ -271,8 +293,8 @@ function list() {
    .map((w) => {
      const l = flips.has(w.id) ? other() : s.front;
      return `<article data-id="${w.id}" class="${weakClass(w)} ${!search && l !== s.front ? "back" : ""}">${tags(w)}
- ${search ? ["ja", "es", "en"].map((lang) => `<div>${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button class="word" data-do="turn:${w.id}" lang="${l}">${esc(w.ja)}${l === "es" ? "<strong>" + esc(w.es) + "</strong><span class=uk>" + esc(w.en) + "</span>" : ""}</button>`}
- <footer>${search ? "" : audio(w, l)}${ib("large:" + w.id, "expand", "大画面へ")}${marks(w, !search)}</footer></article>`;
+ ${search ? ["ja", "es", "en"].map((lang) => `<div>${esc(w[lang])} ${audio(w, lang)}</div>`).join("") : `<button class="word" data-do="turn:${w.id}" lang="${l}">${face(w, l)}</button>`}
+ ${!search && l === "es" ? sounds(w) + verbButton(w) : ""}<footer>${marks(w, !search)}</footer></article>`;
    })
    .join(
      "",
@@ -282,11 +304,11 @@ function question() {
   if (!quiz.engine)
     return `<section class="panel"><h3>問題数</h3><div class="chips">${[10, 20, 50, 100, 0].map((n) => btn("limit:" + n, n || "全件", s.limit === n ? "on" : "")).join("")}</div><p>選択肢が揃わない問題はスキップします。</p>${btn("begin", "クイズを始める", "primary wide")}</section>`;
   if (quiz.done)
-    return `<section class="panel"><h2>${quiz.total - quiz.errors.length} / ${quiz.total} 問正解</h2><p>スキップ　${quiz.skipped} 件</p>${quiz.errors.length ? btn("bulk", "間違えた単語を苦手に登録", "rust") + quiz.errors.map((w) => `<p>${esc(w.ja)}　/　${esc(w.es)} ${audio(w, other())}</p>`).join("") : ""}${btn("again", "もう一度", "wide")}</section>`;
+    return `<section class="panel"><h2>${quiz.total - quiz.errors.length} / ${quiz.total} 問正解</h2><p>スキップ　${quiz.skipped} 件</p>${quiz.errors.length ? btn("bulk", "間違えた単語を苦手に登録", "rust") + quiz.errors.map((w) => `<p>${esc(w.ja)}　/　${esc(w.es)} ${audio(w, "es")}</p>`).join("") : ""}${btn("again", "もう一度", "wide")}</section>`;
   const w = current();
-  return `<section class="panel ${weakClass(w)}"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${esc(w[s.front])} ${audio(w, s.front)}</h2>${tags(w)}
- ${quiz.choices.map((d, j) => btn("answer:" + j, (quiz.answer ? (d === w ? "✓ 正解　" : d === quiz.answer ? "×　" : "") : "") + esc(d[other()]), "wide " + (quiz.answer && d === w ? "on" : ""), !!quiz.answer)).join("")}
- ${quiz.answer ? `<p>${esc(w.en)}</p><div class="row">${audio(w, other())}${marks(w)}${btn("advance", "次へ", "primary")}</div>` : ""}${btn("end", "結果を見る")}</section>`;
+  return `<section class="panel ${weakClass(w)}"><small>第 ${quiz.total + (quiz.answer ? 0 : 1)} 問</small><h2>${face(w, s.front)} ${audio(w, s.front)}</h2>${tags(w)}
+ ${quiz.choices.map((d, j) => btn("answer:" + j, (quiz.answer ? (d === w ? "✓ 正解　" : d === quiz.answer ? "×　" : "") : "") + face(d, other()), "wide " + (quiz.answer && d === w ? "on" : ""), !!quiz.answer)).join("")}
+ ${quiz.answer ? `<p>${esc(w.en)}</p><div class="row">${audio(w, "es")}${marks(w)}${btn("advance", "次へ", "primary")}</div>` : ""}${btn("end", "結果を見る")}</section>`;
 }
 function advance() {
   quiz.answer = null;
@@ -354,13 +376,13 @@ function settings() {
    "再生速度",
    Array.from({ length: 11 }, (_, j) => [(j + 5) / 10, (j + 5) / 10 + "×"]),
  )}
- ${["ja", "es", "en"].map((l) => pick(l, langs[l], [["", "自動選択"], ...voices(l).map((v) => [v.voiceURI, v.name + " " + v.lang])]) + btn("sample:" + l, langs[l] + "を試聴")).join("")}
+ ${["es", "en"].map((l) => pick(l, langs[l], [["", "自動選択"], ...voices(l).map((v) => [v.voiceURI, v.name + " " + v.lang])]) + btn("sample:" + l, langs[l] + "を試聴")).join("")}
  ${seconds("delay", "解答まで")}${seconds("gap", "次の語彙まで")}${pick(
    "times",
    "解答の回数",
    [1, 2, 3].map((n) => [n, n + "回"]),
  )}</section>
- ${syncPanel()}<section class="panel"><h3>データ管理 · Vol. 1</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
+ ${syncPanel()}<section class="panel"><h3>データ管理 · Vol. 2</h3><p>オフライン保存　${offline && words.length ? "完了" : "未完了"}</p>
  <small>YSSH Vocabulary Master ・本人専用<br>再配布不可 ・権利確認未了<br>${count(words.length)} 語　${version.slice(0, 12)}</small>
  ${fileInput("data", "語彙データを読み込み・更新")}${btn("backup", "履歴のバックアップ", "wide")}${fileInput("restore", "バックアップを復元")}${btn("reset", "学習履歴をリセット", "wide rust")}<p>履歴ファイルは非公開で保管してください。語彙データは含まれません。</p></section>`;
 }
@@ -407,10 +429,11 @@ async function run() {
     const w = current(),
       say = (l) => speak(w[l], l, s, notify);
     if (page === "listen") {
-      if (!(await say(s.front)) || runId !== epoch) break;
+      if (!(await say(s.front === "ja" ? "en" : "es")) || runId !== epoch)
+        break;
       await wait(s.delay);
       for (let j = 0; j < s.times && runId === epoch; j++) {
-        if (!(await say(other()))) {
+        if (!(await say(s.front === "ja" ? "es" : "en"))) {
           if (runId === epoch) {
             stop();
             render();
@@ -423,7 +446,7 @@ async function run() {
       await wait(s.gap);
     } else {
       if (!back) {
-        if (s.auto && !(await say(s.front))) break;
+        if (s.auto && s.front === "es" && !(await say("es"))) break;
         if (runId !== epoch) return;
         await wait(s.flip);
         if (runId !== epoch) return;
@@ -433,7 +456,7 @@ async function run() {
         seen(w);
         render();
       }
-      if (s.auto && !(await say(other()))) break;
+      if (s.auto && other() === "es" && !(await say("es"))) break;
       if (runId !== epoch) return;
       await wait(s.next);
     }
@@ -537,6 +560,8 @@ document.addEventListener("click", (e) => {
         (t) => counts.has(t) || vs.includes(t),
       );
     }
+    if (k === "topic" && ["toggle", "none", "all"].includes(cmd))
+      s.filters.category = [];
     if (cmd === "apply") {
       dialog.close();
       i = 0;
@@ -549,6 +574,24 @@ document.addEventListener("click", (e) => {
       if (cmd !== "tab") $(".scroll").scrollTop = y;
     }
     return;
+  }
+  if (cmd === "direction") {
+    s.front = other();
+    flips.clear();
+    saveFaces();
+    save();
+    if (modes[page]) start(page, true);
+    else render();
+    return;
+  }
+  if (cmd === "verb") {
+    const w = byId.get(a);
+    return openTable(
+      w,
+      volume.verbs[w.lemma],
+      (value) => speak(value, "es", s, notify),
+      stop,
+    );
   }
   if (cmd === "shuffle") {
     s.seed = s.seed ? 0 : 1 + Math.floor(Math.random() * 4294967294);
@@ -566,12 +609,7 @@ document.addEventListener("click", (e) => {
   }
   if (cmd === "sound") return speak(byId.get(id)[a], a, s, notify);
   if (cmd === "sample")
-    return speak(
-      a === "es" ? "Hola" : a === "ja" ? "こんにちは" : "Hello",
-      a,
-      s,
-      notify,
-    );
+    return speak(a === "es" ? "Hola" : "Hello", a, s, notify);
   if (cmd === "prev" || cmd === "next") return move(cmd === "prev" ? -1 : 1);
   if (cmd === "play") {
     if (!wasPlaying) run();
@@ -593,7 +631,7 @@ document.addEventListener("click", (e) => {
     if (answer) seen(w);
     render();
     const lang = answer ? other() : s.front;
-    if (s.auto) speak(w[lang], lang, s, notify);
+    if (s.auto && lang === "es") speak(w[lang], lang, s, notify);
     return;
   }
   if (cmd === "before" || cmd === "after") {
@@ -612,8 +650,6 @@ document.addEventListener("click", (e) => {
     render();
     return;
   }
-  if (cmd === "large")
-    return start("cards", false, a, page === "grid" ? deck : undefined);
   if (cmd === "limit") {
     s.limit = n;
     save();
@@ -643,7 +679,7 @@ document.addEventListener("click", (e) => {
     seen(current());
     if (quiz.answer !== current()) quiz.errors.push(current());
     render();
-    speak(current()[other()], other(), s, notify);
+    speak(current().es, "es", s, notify);
     return;
   }
   if (cmd === "end") {
@@ -716,14 +752,14 @@ async function backup(old) {
 }
 function loadData(data) {
   volume = data;
-  words = data.cards.filter((w) => !w.major.endsWith("候補"));
+  words = data.cards;
   version = data.version;
   byId = new Map(words.map((w) => [w.id, w]));
   options = optionsFor(words);
 }
 async function replace(state, data) {
   try {
-    await write(state, data, false, "vol1");
+    await write(state, data, false, "vol2");
     if (data) loadData(data);
     s = state;
     if (!data) {
@@ -791,7 +827,7 @@ document.onchange = async (e) => {
       const data = JSON.parse(payload);
       if (!/^[a-f0-9]{32}$/.test(data.version)) throw Error();
       if (data.state?.format !== s.format) throw Error();
-      const state = validate(data.state, volume.cards);
+      const state = validate(upgrade(data.state), volume.cards);
       const lost = Object.keys(s.h).filter(
         (id) => s.h[id] !== state.h[id],
       ).length;
@@ -848,7 +884,7 @@ function syncPanel() {
  ${btn("google", pref("client") ? "Google に再接続" : "Google に接続", "primary wide", busy)}
  ${btn("update", "今すぐ更新", "wide", busy)}
  <p role="status">${esc(message)} ${volume?.checked ? "最終同期 " + new Date(volume.checked).toLocaleString("ja-JP") : ""}</p>
- ${volume ? `<small>追加 ${volume.added} ・変更 ${volume.changed} ・保留 ${volume.held}　候補除外 ${volume.cards.length - words.length}</small>` : ""}
+ ${volume ? `<small>追加 ${volume.added} ・変更 ${volume.changed} ・保留 ${volume.held}　活用表 ${Object.keys(volume.verbs || {}).length} 件</small>` : ""}
  ${legacy ? "<p>旧履歴 " + Object.keys(legacy.state.h || {}).length + " 件はID未対応のため別に保管しています。</p>" + btn("legacy", "旧履歴を保存", "wide") : ""}</section>`;
 }
 function authorize() {
@@ -876,7 +912,7 @@ function authorize() {
 }
 async function install(next) {
   const state = structuredClone(s);
-  const opt = optionsFor(next.cards.filter((w) => !w.major.endsWith("候補")));
+  const opt = optionsFor(next.cards);
   fields.forEach(
     (k, j) =>
       (state.filters[k] = state.filters[k].filter((v) => opt[j].includes(v))),
@@ -940,10 +976,29 @@ async function init() {
     const prior = await read("state");
     if (prior)
       legacy = { state: prior, version: (await read("data"))?.version };
-    const data = await readVolume();
+    let data = await readVolume(),
+      state = await read("state", "vol2");
+    if (!data) {
+      const v1 = await readVolume("vol1");
+      if (v1) {
+        const priorState = await read("state", "vol1");
+        data = {
+          ...v1,
+          rev: null,
+          verbs: {},
+          cards: v1.cards.map((w) => ({
+            ...w,
+            topic: "同期待ち",
+            category: "同期待ち",
+            lemma: "",
+          })),
+        };
+        state = validate(upgrade(priorState || fresh()), data.cards);
+        await commitVolume(state, data);
+      }
+    }
     if (data) loadData(data);
-    const state = await read("state", "vol1");
-    if (state) s = validate(state, volume?.cards || []);
+    if (state) s = validate(upgrade(state), words);
     loadFaces();
     loaded = true;
     syncNow();
