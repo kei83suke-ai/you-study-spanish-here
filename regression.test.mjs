@@ -246,3 +246,54 @@ test("Google mock — expired session and network failure retain old data", asyn
     globalThis.fetch = net;
   }
 });
+
+import { upgrade } from "./volume.mjs";
+test("Vol2 expands the default deck, preserving explicit selections and history", () => {
+  const prior = fresh();
+  delete prior.filters.topic;
+  prior.filters.major = ["基本"];
+  prior.h = { AA: 5 };
+  const next = upgrade(prior);
+  assert.deepEqual(next.filters.major, []);
+  assert.deepEqual(next.h, prior.h);
+  assert.deepEqual(prior.filters.major, ["基本"]);
+  prior.filters.major = ["地域"];
+  assert.deepEqual(upgrade(prior).filters.major, ["地域"]);
+});
+test("Vol2 joins every deck by ID and shares a verb across senses", async () => {
+  const cards = ["基本", "地域", "照合候補", "未照合候補"].map((name, i) => {
+    const row = item("ID" + i, name);
+    row[2] = "probar";
+    row[4] = "動詞";
+    return row;
+  });
+  const rows = {
+    format: "YSSH-Cards2",
+    cards: [header, ...cards],
+    categories: [
+      ["カードID"],
+      ...cards.map(([id]) => [id, "大", "小", "probar"]).reverse(),
+    ],
+    tables: [
+      ["Infinitivo"],
+      [
+        "probar",
+        "probando",
+        "probado",
+        ...Array(8).fill("a|b|c|d|e|f"),
+        "a|b",
+        "a|b",
+        "x",
+        "test",
+      ],
+    ],
+  };
+  const data = await stage(rows);
+  assert.equal(data.cards.length, 4);
+  assert.ok(data.cards.every((w) => w.topic === "大" && data.verbs[w.lemma]));
+  rows.tables[1][3] = "a|b";
+  await assert.rejects(stage(rows, data));
+  rows.tables[1][3] = "a|b|c|d|e|f";
+  rows.categories.pop();
+  await assert.rejects(stage(rows, data));
+});

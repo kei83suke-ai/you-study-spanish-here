@@ -14,7 +14,7 @@ with sync_playwright() as pw:
   def click(k):p.locator('[data-do="'+k+'"]').first.click()
   def upload(k,buf):p.locator('#'+k).set_input_files(dict(name='test.json',mimeType='application/json',buffer=buf))
   p.evaluate('navigator.serviceWorker.ready.then(()=>true)');p.wait_for_timeout(400);click('settings');upload('data',json.dumps(data,ensure_ascii=False).encode())
-  p.wait_for_selector('text=Vol. 1',state='attached') if False else p.wait_for_selector('text=候補除外',timeout=15000)
+  p.wait_for_selector('text=活用表 0 件',timeout=15000)
   p.locator('[data-key=auto]').uncheck();click('home');click('start:cards')
   w=data[1][0];m='mark:1:'+w;u='mark:2:'+w
   if data==demo:

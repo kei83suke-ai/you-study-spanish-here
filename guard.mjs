@@ -17,6 +17,7 @@ const allowed = new Set([
   "app.mjs",
   "device.mjs",
   "volume.mjs",
+  "verbs.mjs",
   "verify.mjs",
   "regression.test.mjs", "RULES.md",
   "browser_test.py",
